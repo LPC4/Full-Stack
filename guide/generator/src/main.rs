@@ -11,6 +11,7 @@ mod config;
 mod freshness;
 mod include;
 mod page;
+mod publish;
 mod render;
 mod repository;
 mod sandbox;
@@ -240,14 +241,9 @@ fn run() -> Result<(), String> {
     write_summary(root, &pages).map_err(|e| format!("cannot write SUMMARY.toml: {e}"))?;
     let catalog = repository::Catalog::discover(repo_root, args.include_worktree)?;
 
-    let guide_out = output.join("guide");
-    let source_out = output.join("_source");
-    for owned in [&guide_out, &source_out] {
-        if owned.exists() {
-            std::fs::remove_dir_all(owned)
-                .map_err(|e| format!("cannot clear {}: {e}", owned.display()))?;
-        }
-    }
+    let staging = publish::StagedSite::new(&output)?;
+    let guide_out = staging.root.join("guide");
+    let source_out = staging.root.join("_source");
 
     let mut missing_figures = Vec::new();
     for (index, current) in pages.iter().enumerate() {
@@ -285,23 +281,7 @@ fn run() -> Result<(), String> {
     let figure_files = copy_figures(&figures, &guide_out.join("figures"))
         .map_err(|e| format!("cannot copy figures: {e}"))?;
     let source_files = catalog.publish(&source_out)?;
-    publish_icons(repo_root, &output)?;
-
-    let sections = pages.iter().filter(|p| p.level == Level::Section).count();
-    println!(
-        "{} pages ({sections} sections), {theme} theme files, {figure_files} figures, \
-         {sandbox_files} sandbox files, {source_files} repository files -> {}",
-        pages.len(),
-        guide_out.display()
-    );
-    if sandbox_files == 0 {
-        let why = if no_toolchain {
-            "wasm-pack is not on PATH; `cargo install wasm-pack` to enable Run buttons"
-        } else {
-            "no sandbox bundle; Run buttons will be inert"
-        };
-        println!("note: {why}");
-    }
+    publish_icons(repo_root, &staging.root)?;
 
     if !missing_figures.is_empty() {
         missing_figures.sort();
@@ -311,6 +291,23 @@ fn run() -> Result<(), String> {
             figures.display(),
             missing_figures.join(", ")
         ));
+    }
+
+    staging.publish(&output)?;
+    let sections = pages.iter().filter(|p| p.level == Level::Section).count();
+    println!(
+        "{} pages ({sections} sections), {theme} theme files, {figure_files} figures, \
+         {sandbox_files} sandbox files, {source_files} repository files -> {}",
+        pages.len(),
+        output.join("guide").display()
+    );
+    if sandbox_files == 0 {
+        let why = if no_toolchain {
+            "wasm-pack is not on PATH; `cargo install wasm-pack` to enable Run buttons"
+        } else {
+            "no sandbox bundle; Run buttons will be inert"
+        };
+        println!("note: {why}");
     }
 
     if args.serve {

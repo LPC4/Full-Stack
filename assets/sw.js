@@ -1,11 +1,13 @@
-const CACHE_NAME = "full-stack-pwa-v4";
+const CACHE_NAME = "full-stack-pwa-v5";
 
 const APP_SHELL = [
     "./",
     "./index.html",
     "./full_stack.js",
     "./full_stack_bg.wasm",
-    "./assets/icon/icon.png"
+    "./github-dark.css",
+    "./manifest.json",
+    "./icon/icon.png"
 ];
 
 // Install the current app shell and immediately activate this worker.
@@ -20,7 +22,9 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
+        Promise.all(keys
+          .filter((key) => key.startsWith("full-stack-pwa-") && key !== CACHE_NAME)
+          .map((key) => caches.delete(key)))
       )
       .then(() => self.clients.claim())
   );

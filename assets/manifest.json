@@ -3,14 +3,13 @@
   "short_name": "Full-Stack",
   "icons": [
     {
-      "src": "./assets/icon/icon.png",
+      "src": "./icon/icon.png",
       "sizes": "any",
       "type": "image/png",
       "purpose": "any maskable"
     }
   ],
   "lang": "en-US",
-  "id": "/index.html",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#13141C",

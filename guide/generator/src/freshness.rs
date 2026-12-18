@@ -16,6 +16,9 @@ fn newest(path: &Path) -> Option<SystemTime> {
 }
 
 pub fn is_stale(marker: &Path, fallback: &Path, sources: &[PathBuf]) -> bool {
+    if !fallback.is_file() {
+        return true;
+    }
     let Some(built) = newest(marker).or_else(|| newest(fallback)) else {
         return true;
     };
@@ -37,6 +40,15 @@ mod tests {
     use super::*;
     use std::fs::{FileTimes, OpenOptions};
     use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn marker_cannot_hide_a_missing_bundle() {
+        let root = temp_dir();
+        let marker = root.join("build.stamp");
+        mark(&marker).expect("marker");
+        assert!(is_stale(&marker, &root.join("missing.wasm"), &[]));
+        std::fs::remove_dir_all(root).expect("cleanup");
+    }
 
     fn set_modified(path: &Path, seconds: u64) {
         let file = OpenOptions::new()

@@ -297,7 +297,8 @@ fn compile_hll_object(
         module_aliases,
         source_file: Some(name.to_owned()),
         ..CompileConfig::default()
-    });
+    })
+    .without_debug_artifacts();
     let output = compiler.compile(source).map_err(|diagnostics| {
         diagnostics
             .iter()

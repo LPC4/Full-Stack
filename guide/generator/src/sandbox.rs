@@ -15,15 +15,21 @@ pub enum Outcome {
 // The wasm crate and every local crate it pulls in.
 fn sources(root: &Path) -> Vec<PathBuf> {
     let wasm = root.join("wasm");
-    let mut paths = vec![wasm.join("src"), wasm.join("Cargo.toml")];
+    let mut paths = vec![
+        wasm.join("src"),
+        wasm.join("Cargo.toml"),
+        wasm.join("build.rs"),
+    ];
     if let Some(repo) = root.parent() {
         paths.push(repo.join("Cargo.lock"));
         for name in [
             "asm-to-binary",
             "fs-utils",
             "hll-to-ir",
+            "hll-ir",
             "ir-to-asm",
             "os-runtime",
+            "riscv-model",
             "virtual-machine",
         ] {
             paths.push(repo.join("crates").join(name));
@@ -90,6 +96,9 @@ mod tests {
         assert!(paths.iter().any(|p| p.ends_with("wasm/src")));
         assert!(paths.iter().any(|p| p.ends_with("crates/fs-utils")));
         assert!(paths.iter().any(|p| p.ends_with("crates/hll-to-ir")));
+        assert!(paths.iter().any(|p| p.ends_with("crates/hll-ir")));
         assert!(paths.iter().any(|p| p.ends_with("crates/ir-to-asm")));
+        assert!(paths.iter().any(|p| p.ends_with("crates/riscv-model")));
+        assert!(paths.iter().any(|p| p.ends_with("wasm/build.rs")));
     }
 }

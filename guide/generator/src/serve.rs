@@ -1,7 +1,7 @@
 // A local preview server. The sandbox loads an ES module and instantiates wasm,
 // both of which browsers refuse over file://, so reading the output needs http.
 
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 
@@ -88,7 +88,9 @@ fn respond(
 }
 
 fn handle(root: &Path, stream: &mut TcpStream) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream.try_clone()?);
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
+    let mut reader = BufReader::new(stream.try_clone()?).take(16 * 1024);
     let mut request = String::new();
     reader.read_line(&mut request)?;
 
@@ -96,6 +98,16 @@ fn handle(root: &Path, stream: &mut TcpStream) -> std::io::Result<()> {
     let mut header = String::new();
     while reader.read_line(&mut header)? > 2 {
         header.clear();
+    }
+    if reader.limit() == 0 {
+        return respond(
+            stream,
+            "GET",
+            "431 Request Header Fields Too Large",
+            "text/plain; charset=utf-8",
+            &[],
+            b"request headers too large\n",
+        );
     }
 
     let mut parts = request.split_whitespace();
@@ -176,13 +188,29 @@ pub fn serve(root: &Path, port: u16) -> Result<(), String> {
     );
     println!("press Ctrl+C to stop");
 
+    let (sender, receiver) = std::sync::mpsc::sync_channel::<TcpStream>(16);
+    let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
+    for _ in 0..4 {
+        let root = root.to_path_buf();
+        let receiver = std::sync::Arc::clone(&receiver);
+        std::thread::spawn(move || {
+            loop {
+                let received = receiver.lock().expect("preview receiver lock").recv();
+                let Ok(mut stream) = received else { break };
+                if let Err(error) = handle(&root, &mut stream) {
+                    eprintln!("preview request failed: {error}");
+                }
+            }
+        });
+    }
     for incoming in listener.incoming() {
         // One bad connection is not a reason to stop serving the rest.
-        let Ok(mut stream) = incoming else { continue };
-        let root = root.to_path_buf();
-        std::thread::spawn(move || {
-            let _result: std::io::Result<()> = handle(&root, &mut stream);
-        });
+        match incoming {
+            Ok(stream) => sender
+                .send(stream)
+                .map_err(|error| format!("preview workers stopped: {error}"))?,
+            Err(error) => eprintln!("cannot accept preview connection: {error}"),
+        }
     }
     Ok(())
 }
@@ -190,7 +218,6 @@ pub fn serve(root: &Path, port: u16) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read as _;
 
     fn exchange(root: &Path, request: &[u8]) -> Vec<u8> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
@@ -214,6 +241,14 @@ mod tests {
         let root = Path::new("out");
         assert!(resolve(root, "/../../secret").is_none());
         assert!(resolve(root, "/%2e%2e/secret").is_none());
+    }
+
+    #[test]
+    fn oversized_headers_are_rejected() {
+        let mut request = b"GET / HTTP/1.1\r\nX-Large: ".to_vec();
+        request.resize(16 * 1024, b'a');
+        let response = exchange(Path::new("out"), &request);
+        assert!(response.starts_with(b"HTTP/1.1 431 Request Header Fields Too Large\r\n"));
     }
 
     #[test]
