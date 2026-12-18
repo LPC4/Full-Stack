@@ -62,7 +62,9 @@ impl NativeFs {
         })?;
         let parent = parent.canonicalize()?;
         if parent.starts_with(&self.root) {
-            Ok(candidate)
+            Ok(parent.join(candidate.file_name().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "path has no file name")
+            })?))
         } else {
             Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -109,6 +111,9 @@ impl WorkspaceFs for NativeFs {
         let mut out = Vec::new();
         for entry in fs::read_dir(host)? {
             let entry = entry?;
+            if entry.file_type()?.is_symlink() {
+                continue;
+            }
             let name = entry.file_name().to_string_lossy().into_owned();
             let child = path
                 .join(&name)
@@ -128,7 +133,19 @@ impl WorkspaceFs for NativeFs {
     }
 
     fn write_file(&mut self, path: &VPath, data: &[u8]) -> io::Result<()> {
-        fs::write(self.writable_host_path(path)?, data)
+        let host = self.writable_host_path(path)?;
+        match fs::symlink_metadata(&host) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "cannot write through a symbolic link",
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        fs::write(host, data)
     }
 
     fn create_dir(&mut self, path: &VPath) -> io::Result<()> {
@@ -138,13 +155,23 @@ impl WorkspaceFs for NativeFs {
 
     fn rename(&mut self, from: &VPath, to: &VPath) -> io::Result<()> {
         self.ensure_writable()?;
-        fs::rename(self.existing_host_path(from)?, self.writable_host_path(to)?)
+        fs::rename(self.writable_host_path(from)?, self.writable_host_path(to)?)
     }
 
     fn remove(&mut self, path: &VPath) -> io::Result<()> {
         self.ensure_writable()?;
-        let host = self.existing_host_path(path)?;
-        if host.is_dir() {
+        let host = self.writable_host_path(path)?;
+        let meta = fs::symlink_metadata(&host)?;
+        if meta.file_type().is_symlink() {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::FileTypeExt as _;
+                if meta.file_type().is_symlink_dir() {
+                    return fs::remove_dir(host);
+                }
+            }
+            fs::remove_file(host)
+        } else if meta.is_dir() {
             fs::remove_dir_all(host)
         } else {
             fs::remove_file(host)
@@ -174,6 +201,83 @@ impl WorkspaceFs for NativeFs {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn directory_link(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).expect("directory link");
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .expect("create junction")
+                .status
+                .success()
+        );
+    }
+
+    #[test]
+    fn link_mutation_preserves_targets_and_tree_does_not_follow_cycles() {
+        let root = temp_root();
+        fs::create_dir_all(root.join("real")).expect("fixture");
+        fs::write(root.join("real/marker"), b"preserve").expect("marker");
+        directory_link(&root.join("real"), &root.join("link"));
+        directory_link(&root, &root.join("cycle"));
+        let mut native = NativeFs::open(&root).expect("workspace");
+        assert_eq!(
+            crate::workspace::WorkspaceTree::refresh(&native)
+                .expect("finite tree")
+                .flatten()
+                .len(),
+            2
+        );
+        native
+            .rename(
+                &VPath::parse("link").expect("from"),
+                &VPath::parse("renamed").expect("to"),
+            )
+            .expect("rename link");
+        assert!(root.join("real/marker").is_file());
+        assert!(fs::symlink_metadata(root.join("link")).is_err());
+        native
+            .remove(&VPath::parse("renamed").expect("path"))
+            .expect("remove link");
+        native
+            .remove(&VPath::parse("cycle").expect("path"))
+            .expect("remove cycle");
+        assert_eq!(
+            fs::read(root.join("real/marker")).expect("target survives"),
+            b"preserve"
+        );
+        assert!(native.remove(&VPath::root()).is_err());
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writes_reject_final_links_outside_workspace() {
+        let root = temp_root();
+        fs::create_dir_all(root.join("workspace")).expect("fixture");
+        fs::write(root.join("outside"), b"preserve").expect("outside");
+        std::os::unix::fs::symlink(root.join("outside"), root.join("workspace/link"))
+            .expect("link");
+        let mut native = NativeFs::open(root.join("workspace")).expect("workspace");
+        assert!(
+            native
+                .write_file(&VPath::parse("link").expect("path"), b"overwrite")
+                .is_err()
+        );
+        assert_eq!(
+            fs::read(root.join("outside")).expect("outside"),
+            b"preserve"
+        );
+        native
+            .remove(&VPath::parse("link").expect("path"))
+            .expect("unlink");
+        fs::remove_dir_all(root).expect("cleanup");
+    }
 
     #[test]
     fn native_fs_reads_writes_and_blocks_escape() {

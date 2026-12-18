@@ -265,6 +265,11 @@ impl IdeWorkspace {
     }
 
     fn save_document(&mut self, path: &VPath) -> Result<(), WorkspaceError> {
+        self.write_document(path)?;
+        self.refresh_tree().map_err(WorkspaceError::Io)
+    }
+
+    fn write_document(&mut self, path: &VPath) -> Result<(), WorkspaceError> {
         let Some(document) = self.documents.get_mut(path) else {
             return Ok(());
         };
@@ -273,9 +278,13 @@ impl IdeWorkspace {
         }
         self.fs
             .write_file(path, document.text().as_bytes())
-            .map_err(WorkspaceError::Io)?;
+            .map_err(|error| {
+                WorkspaceError::Io(io::Error::new(
+                    error.kind(),
+                    format!("save {path}: {error}"),
+                ))
+            })?;
         document.mark_saved();
-        self.refresh_tree().map_err(WorkspaceError::Io)?;
         Ok(())
     }
 
@@ -285,9 +294,9 @@ impl IdeWorkspace {
             .map(|document| document.path().clone())
             .collect();
         for path in dirty {
-            self.save_document(&path)?;
+            self.write_document(&path)?;
         }
-        Ok(())
+        self.refresh_tree().map_err(WorkspaceError::Io)
     }
 
     pub fn run_configs(&self) -> &RunConfigStore {

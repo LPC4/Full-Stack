@@ -5,10 +5,18 @@ use super::{
 };
 
 impl FullStackApp {
-    pub(super) fn save_dirty_before_run(&mut self) {
-        if self.settings.save_all_before_run && self.workspace.dirty_documents().next().is_some() {
-            self.workspace.save_all().ok();
+    pub(super) fn save_dirty_before_run(&mut self) -> bool {
+        if self.settings.save_all_before_run
+            && self.workspace.dirty_documents().next().is_some()
+            && let Err(error) = self.workspace.save_all()
+        {
+            self.status_message = Some(format!("save failed: {error}"));
+            self.terminal.start("Save", "Save before run".to_owned());
+            self.terminal.push(ConsoleStream::Error, error.to_string());
+            self.terminal_open = true;
+            return false;
         }
+        true
     }
 
     pub(super) fn run_selected_config(&mut self, now: f64) {
@@ -39,7 +47,9 @@ impl FullStackApp {
         debug: bool,
         allow_reuse: bool,
     ) {
-        self.save_dirty_before_run();
+        if !self.save_dirty_before_run() {
+            return;
+        }
         let Some(config) = self.selected_config().cloned() else {
             self.status_message = Some("no run config selected".to_owned());
             self.terminal.start("Run", "fsc run".to_owned());
@@ -136,7 +146,7 @@ impl FullStackApp {
         };
         let fingerprint =
             full_stack::session::config_source_fingerprint(self.workspace.fs(), config);
-        if cache.config != *config || cache.fingerprint != fingerprint {
+        if fingerprint.is_none() || cache.config != *config || cache.fingerprint != fingerprint {
             return false;
         }
         self.terminal.push(

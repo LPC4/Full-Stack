@@ -18,8 +18,7 @@ pub struct WorkspaceTree {
 
 impl WorkspaceTree {
     pub fn refresh(fs: &dyn WorkspaceFs) -> io::Result<Self> {
-        let mut root = read_children(fs, &VPath::root())?;
-        sort_entries(&mut root);
+        let root = read_children(fs, &VPath::root())?;
         Ok(Self { root })
     }
 
@@ -35,7 +34,9 @@ impl WorkspaceTree {
 fn read_children(fs: &dyn WorkspaceFs, path: &VPath) -> io::Result<Vec<TreeEntry>> {
     let mut out = Vec::new();
     for entry in fs.read_dir(path)? {
-        let children = if entry.meta.kind == EntryKind::Dir {
+        let children = if entry.meta.kind == EntryKind::Dir
+            && !matches!(entry.name.as_str(), ".git" | "target")
+        {
             read_children(fs, &entry.path)?
         } else {
             Vec::new()
@@ -59,9 +60,6 @@ fn sort_entries(entries: &mut [TreeEntry]) {
         (EntryKind::File, EntryKind::Dir) => std::cmp::Ordering::Greater,
         _ => a.name.cmp(&b.name),
     });
-    for entry in entries {
-        sort_entries(&mut entry.children);
-    }
 }
 
 fn flatten_entry<'a>(entry: &'a TreeEntry, out: &mut Vec<&'a TreeEntry>) {
@@ -75,6 +73,27 @@ fn flatten_entry<'a>(entry: &'a TreeEntry, out: &mut Vec<&'a TreeEntry>) {
 mod tests {
     use super::*;
     use crate::workspace::MemoryFs;
+
+    #[test]
+    fn generated_host_trees_are_visible_without_recursive_expansion() {
+        let mut fs = MemoryFs::new();
+        for path in [
+            "target/debug/large",
+            ".git/objects/internal",
+            "src/main.hll",
+        ] {
+            fs.write_text(&VPath::parse(path).expect("path"), "data")
+                .expect("fixture");
+        }
+        let tree = WorkspaceTree::refresh(&fs).expect("tree");
+        assert_eq!(tree.flatten().len(), 4);
+        assert!(
+            tree.root
+                .iter()
+                .filter(|entry| matches!(entry.name.as_str(), "target" | ".git"))
+                .all(|entry| entry.children.is_empty())
+        );
+    }
 
     #[test]
     fn tree_refresh_sorts_dirs_before_files() {

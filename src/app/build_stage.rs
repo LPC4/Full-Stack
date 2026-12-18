@@ -392,7 +392,9 @@ impl FullStackApp {
     }
 
     pub(super) fn build_selected_config(&mut self, now: f64) {
-        self.save_dirty_before_run();
+        if !self.save_dirty_before_run() {
+            return;
+        }
         if let Some(config) = self.selected_config().cloned()
             && let Some(root) = self.config_root(&config)
             && self.workspace.open_document(root).is_ok()

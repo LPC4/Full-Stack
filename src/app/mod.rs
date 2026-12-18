@@ -117,7 +117,7 @@ pub(super) struct StageCache {
 // Restart boots these again when the config and its source fingerprint are unchanged.
 struct LaunchCache {
     config: RunConfig,
-    fingerprint: u64,
+    fingerprint: Option<u64>,
     launch: CachedLaunch,
 }
 

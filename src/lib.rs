@@ -22,6 +22,7 @@
 
 pub mod build;
 pub mod compilation_pipeline;
+#[cfg(feature = "gui")]
 pub mod highlight;
 pub mod inspect;
 pub mod program_catalog;

@@ -28,22 +28,30 @@ impl FindState {
 
 // ASCII-case-insensitive; folding never crosses UTF-8 char boundaries.
 pub(super) fn match_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
-    if query.is_empty() {
-        return Vec::new();
-    }
+    matches(text, query).collect()
+}
+
+pub(super) fn matches<'a>(
+    text: &'a str,
+    query: &'a str,
+) -> impl Iterator<Item = (usize, usize)> + 'a {
     let haystack = text.as_bytes();
     let needle = query.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + needle.len() <= haystack.len() {
-        if haystack[i..i + needle.len()].eq_ignore_ascii_case(needle) {
-            out.push((i, i + needle.len()));
-            i += needle.len();
-        } else {
-            i += 1;
+    let mut index = 0;
+    std::iter::from_fn(move || {
+        if needle.is_empty() {
+            return None;
         }
-    }
-    out
+        while index + needle.len() <= haystack.len() {
+            let start = index;
+            if haystack[index..index + needle.len()].eq_ignore_ascii_case(needle) {
+                index += needle.len();
+                return Some((start, index));
+            }
+            index += 1;
+        }
+        None
+    })
 }
 
 impl FullStackApp {

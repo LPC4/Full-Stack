@@ -5,6 +5,44 @@ use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
+fn save_failure_stops_launch_and_build() {
+    let path = VPath::parse("main.hll").expect("path");
+    let root = temp_root("save_failure");
+    fs::create_dir_all(&root).expect("fixture");
+    fs::write(root.join("main.hll"), "main: () -> i32 { return 0 }").expect("source");
+    let native = full_stack::workspace::NativeFs::open(&root).expect("native");
+    let mut workspace = IdeWorkspace::new(Box::new(native)).expect("workspace");
+    workspace.open_document(path.clone()).expect("document");
+    workspace
+        .set_active_text("main: () -> i32 { return 1 }")
+        .expect("edit");
+    workspace.fs_mut().remove(&path).expect("remove file");
+    workspace
+        .fs_mut()
+        .create_dir(&path)
+        .expect("replace with directory");
+    let mut app = test_app(workspace);
+    app.settings.save_all_before_run = true;
+    app.run_selected_config(0.0);
+    assert!(
+        app.status_message
+            .as_deref()
+            .expect("status")
+            .starts_with("save failed:")
+    );
+    assert!(app.live.is_none());
+    assert!(app.workspace.document(&path).expect("document").is_dirty());
+    app.build_selected_config(0.0);
+    assert!(
+        app.status_message
+            .as_deref()
+            .expect("status")
+            .starts_with("save failed:")
+    );
+    fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
 fn demo_workspace_uses_the_application_storage_directory() {
     let storage = std::path::PathBuf::from("app-data");
     assert_eq!(

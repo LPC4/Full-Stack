@@ -266,52 +266,109 @@ impl OwnedFsEntry {
     }
 }
 
-/// Fingerprint of the workspace files a config's build and boot FS read (build
-/// subtree + mounts); Restart reuses the last artifacts while it is unchanged.
-pub fn config_source_fingerprint(fs: &dyn WorkspaceFs, config: &RunConfig) -> u64 {
+/// Returns no fingerprint when build inputs cannot be read or resolved safely.
+pub fn config_source_fingerprint(fs: &dyn WorkspaceFs, config: &RunConfig) -> Option<u64> {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    let build_dir = match &config.build {
-        BuildRef::Manifest(path) => path.parent(),
-        BuildRef::SourceWithDefaults { root, .. } => root.parent(),
-    };
-    if let Some(dir) = build_dir {
-        hash_tree(fs, &dir, &mut hasher);
+    let mut seen = BTreeSet::new();
+    match &config.build {
+        BuildRef::Manifest(path) => {
+            let source = read_text(fs, path).ok()?;
+            path.hash(&mut hasher);
+            source.hash(&mut hasher);
+            let manifest = crate::build::decode_build_manifest(&source).ok()?;
+            let parent = path.parent()?;
+            hash_source(
+                fs,
+                &parent.join(&manifest.root).ok()?,
+                manifest.target,
+                &mut seen,
+                &mut hasher,
+            )
+            .ok()?;
+            if let Some(prelude) = manifest.source_prelude {
+                hash_source(
+                    fs,
+                    &parent.join(&prelude).ok()?,
+                    manifest.target,
+                    &mut seen,
+                    &mut hasher,
+                )
+                .ok()?;
+            }
+        }
+        BuildRef::SourceWithDefaults { root, target } => {
+            hash_source(fs, root, *target, &mut seen, &mut hasher).ok()?;
+        }
     }
     for mount in &config.fs.mounts {
-        hash_tree(fs, &mount.host, &mut hasher);
+        hash_tree(fs, &mount.host, &mut hasher).ok()?;
     }
-    hasher.finish()
+    Some(hasher.finish())
 }
 
-// Skips dot entries and out/ trees so artifact and run-config writes stay invisible.
-fn hash_tree(fs: &dyn WorkspaceFs, path: &VPath, hasher: &mut impl Hasher) {
-    let Ok(meta) = fs.metadata(path) else {
-        // A missing path still perturbs the hash so its appearance is a change.
-        path.as_str().hash(hasher);
-        return;
-    };
-    match meta.kind {
-        EntryKind::File => {
-            path.as_str().hash(hasher);
-            if let Ok(data) = fs.read_file(path) {
-                data.hash(hasher);
-            }
+fn hash_source(
+    fs: &dyn WorkspaceFs,
+    path: &VPath,
+    target: TargetMode,
+    seen: &mut BTreeSet<VPath>,
+    hasher: &mut impl Hasher,
+) -> io::Result<()> {
+    if !seen.insert(path.clone()) {
+        return Ok(());
+    }
+    let bytes = match fs.read_file(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let key = path
+                .as_str()
+                .strip_prefix("crates/os-runtime/")
+                .ok_or(error)?;
+            hll_to_ir::stdlib::get_stdlib_modules_for_mode(target)
+                .into_iter()
+                .find_map(|(name, source)| (name == key.trim_end_matches(".hll")).then_some(source))
+                .or_else(|| crate::compilation_pipeline::bundled_module_source(key))
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotFound, format!("missing import {key}"))
+                })?
+                .as_bytes()
+                .to_vec()
         }
+        Err(error) => return Err(error),
+    };
+    path.hash(hasher);
+    bytes.hash(hasher);
+    if path.as_str().ends_with(".s") {
+        return Ok(());
+    }
+    let source = std::str::from_utf8(&bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let imports = hll_to_ir::imports::collect_module_imports(source)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    for (_, import) in imports {
+        let candidate = if import.starts_with('.') || import.starts_with('/') {
+            path.parent().unwrap_or_else(VPath::root).join(&import)
+        } else {
+            VPath::parse(&format!("crates/os-runtime/{import}"))
+        }
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        hash_source(fs, &candidate, target, seen, hasher)?;
+    }
+    Ok(())
+}
+
+fn hash_tree(fs: &dyn WorkspaceFs, path: &VPath, hasher: &mut impl Hasher) -> io::Result<()> {
+    path.hash(hasher);
+    match fs.metadata(path)?.kind {
+        EntryKind::File => fs.read_file(path)?.hash(hasher),
         EntryKind::Dir => {
-            let Ok(mut entries) = fs.read_dir(path) else {
-                return;
-            };
+            let mut entries = fs.read_dir(path)?;
             entries.sort_by(|a, b| a.path.cmp(&b.path));
             for entry in entries {
-                if entry.name.starts_with('.')
-                    || entry.name == crate::compilation_pipeline::DEFAULT_ARTIFACT_DIRECTORY
-                {
-                    continue;
-                }
-                hash_tree(fs, &entry.path, hasher);
+                hash_tree(fs, &entry.path, hasher)?;
             }
         }
     }
+    Ok(())
 }
 
 fn compile_user_program(name: &str) -> Result<AssembledOutput, SessionEngineError> {
@@ -576,6 +633,74 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn fingerprint_tracks_external_root_prelude_and_transitive_imports() {
+        let mut fs = MemoryFs::new();
+        let manifest = VPath::parse("app/main.build").expect("path");
+        fs.write_text(
+            &manifest,
+            "root=../shared/main.hll\nsource_prelude=../shared/prelude.hll\n",
+        )
+        .expect("manifest");
+        fs.write_text(
+            &VPath::parse("shared/main.hll").expect("path"),
+            "helper := import(\"./helper.hll\")\nmain: () -> i32 { return 0 }",
+        )
+        .expect("root");
+        fs.write_text(
+            &VPath::parse("shared/prelude.hll").expect("path"),
+            "const N = 1",
+        )
+        .expect("prelude");
+        let helper = VPath::parse("shared/helper.hll").expect("path");
+        fs.write_text(&helper, "export const VALUE = 1")
+            .expect("helper");
+        let config = RunConfig::hosted("probe", manifest);
+        let before = config_source_fingerprint(&fs, &config).expect("fingerprint");
+        fs.write_text(&helper, "export const VALUE = 2")
+            .expect("edit");
+        assert_ne!(Some(before), config_source_fingerprint(&fs, &config));
+        let mut previous = config_source_fingerprint(&fs, &config).expect("edited fingerprint");
+        for (path, source) in [
+            ("shared/prelude.hll", "const N = 2"),
+            (
+                "shared/main.hll",
+                "helper := import(\"./helper.hll\")\nmain: () -> i32 { return 1 }",
+            ),
+        ] {
+            fs.write_text(&VPath::parse(path).expect("path"), source)
+                .expect("edit input");
+            let next = config_source_fingerprint(&fs, &config).expect("fingerprint");
+            assert_ne!(previous, next, "{path}");
+            previous = next;
+        }
+        fs.remove(&helper).expect("remove");
+        assert_eq!(None, config_source_fingerprint(&fs, &config));
+    }
+
+    #[test]
+    fn fingerprint_tracks_workspace_overrides_of_bundled_transitive_imports() {
+        let mut fs = MemoryFs::new();
+        let root = VPath::parse("main.hll").expect("root");
+        fs.write_text(
+            &root,
+            "spaces := import(\"kernel/mm/address_space.hll\")\nmain: () -> i32 { return 0 }",
+        )
+        .expect("source");
+        let mut config = RunConfig::hosted("probe", root.clone());
+        config.build = BuildRef::SourceWithDefaults {
+            root,
+            target: TargetMode::Kernel,
+        };
+        let before = config_source_fingerprint(&fs, &config).expect("fingerprint");
+        fs.write_text(
+            &VPath::parse("crates/os-runtime/kernel/core/kernel_config.hll").expect("override"),
+            "export const VALUE = 2",
+        )
+        .expect("write override");
+        assert_ne!(Some(before), config_source_fingerprint(&fs, &config));
     }
 
     #[test]

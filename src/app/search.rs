@@ -19,6 +19,7 @@ pub(crate) struct SearchState {
     focus: bool,
     results: Option<SearchResults>,
     computed_for: Option<String>,
+    changed_at: Option<f64>,
 }
 
 impl SearchState {
@@ -47,7 +48,7 @@ pub(super) struct LineHit {
 
 pub(super) fn line_hits(text: &str, query: &str, budget: usize) -> Vec<LineHit> {
     let mut hits = Vec::new();
-    let mut ranges = find::match_ranges(text, query).into_iter().peekable();
+    let mut ranges = find::matches(text, query).take(budget).peekable();
     let mut line_start = 0;
     for (idx, line) in text.split_inclusive('\n').enumerate() {
         let line_end = line_start + line.len();
@@ -103,7 +104,16 @@ impl FullStackApp {
             .as_deref()
             .is_none_or(|computed| computed != self.search.query)
         {
-            self.recompute_search();
+            if self
+                .search
+                .changed_at
+                .is_none_or(|changed| ui.input(|input| input.time) - changed >= 0.15)
+            {
+                self.recompute_search();
+            } else {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(150));
+            }
         }
 
         ui.add_space(metrics::SECTION_GAP);
@@ -155,6 +165,9 @@ impl FullStackApp {
                     ))
                     .desired_width(ui.available_width() - metrics::PANEL_INSET_X - 24.0),
             );
+            if edit.changed() {
+                self.search.changed_at = Some(ui.input(|input| input.time));
+            }
             if self.search.focus {
                 edit.request_focus();
                 self.search.focus = false;
@@ -177,6 +190,7 @@ impl FullStackApp {
                 .clicked()
             {
                 self.search.computed_for = None;
+                self.search.changed_at = None;
             }
         });
     }

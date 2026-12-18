@@ -8,7 +8,7 @@ name = "benchmark-runner"
 path = "src/main.rs"
 
 [dependencies]
-full_stack      = { path = "../.." }
+full_stack      = { path = "../..", default-features = false }
 hll_to_ir       = { path = "../../crates/hll-to-ir" }
 asm_to_binary   = { path = "../../crates/asm-to-binary" }
 virtual_machine = { path = "../../crates/virtual-machine" }

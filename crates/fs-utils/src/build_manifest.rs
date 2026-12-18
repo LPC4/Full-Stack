@@ -31,10 +31,7 @@ impl std::error::Error for ManifestError {}
 pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     let mut values = HashMap::new();
     for (index, raw_line) in text.lines().enumerate() {
-        let line = raw_line
-            .split_once('#')
-            .map_or(raw_line, |(head, _)| head)
-            .trim();
+        let line = raw_line[..unquoted_separator(raw_line, '#').unwrap_or(raw_line.len())].trim();
         if line.is_empty() {
             continue;
         }
@@ -96,7 +93,40 @@ fn parse_quoted(value: &str) -> Result<String, ManifestError> {
             "expected quoted string, got `{value}`"
         )));
     };
-    Ok(inner.replace("\\\"", "\"").replace("\\\\", "\\"))
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return Err(ManifestError(format!("unexpected quote in `{value}`"))),
+            '\\' => match chars.next() {
+                Some(next @ ('"' | '\\')) => out.push(next),
+                Some(next) => {
+                    out.push('\\');
+                    out.push(next);
+                }
+                None => return Err(ManifestError(format!("unfinished escape in `{value}`"))),
+            },
+            _ => out.push(ch),
+        }
+    }
+    Ok(out)
+}
+
+fn unquoted_separator(text: &str, separator: char) -> Option<usize> {
+    let mut quoted = false;
+    let mut escaped = false;
+    for (index, ch) in text.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if quoted && ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            quoted = !quoted;
+        } else if !quoted && ch == separator {
+            return Some(index);
+        }
+    }
+    None
 }
 
 fn parse_string_list(value: &str) -> Result<Vec<String>, ManifestError> {
@@ -106,12 +136,16 @@ fn parse_string_list(value: &str) -> Result<Vec<String>, ManifestError> {
         )));
     };
     let mut out = Vec::new();
-    for item in inner.split(',') {
+    let mut remaining = inner;
+    loop {
+        let boundary = unquoted_separator(remaining, ',');
+        let item = &remaining[..boundary.unwrap_or(remaining.len())];
         let item = item.trim();
-        if item.is_empty() {
-            continue;
+        if !item.is_empty() {
+            out.push(parse_quoted(item)?);
         }
-        out.push(parse_quoted(item)?);
+        let Some(boundary) = boundary else { break };
+        remaining = &remaining[boundary + 1..];
     }
     Ok(out)
 }
@@ -129,6 +163,22 @@ fn parse_bool(value: &str) -> Result<bool, ManifestError> {
 #[cfg(test)]
 mod tests {
     use super::parse;
+
+    #[test]
+    fn quoted_delimiters_and_escaped_quotes_are_preserved() {
+        let manifest = parse(
+            r##"name = "a#b" # comment
+modules = ["a,b.hll", "quote\"#,.hll", "path\\"] # comment"##,
+        )
+        .expect("manifest");
+        assert_eq!(manifest.get("name"), Some("a#b"));
+        assert_eq!(
+            manifest.list("modules").expect("list").expect("present"),
+            ["a,b.hll", "quote\"#,.hll", "path\\"]
+        );
+        assert!(parse(r#"name = "a" trailing""#).is_err());
+        assert!(parse("name = \"unfinished\\\"").is_err());
+    }
 
     #[test]
     fn parses_scalars_lists_and_bools() {

@@ -26,6 +26,7 @@ pub struct Compiled {
 /// Compile one bench source with the variant's knobs and link against the
 /// cached default stdlib.
 pub fn compile_with_knobs(src: &str, knobs: Knobs) -> Result<Compiled, String> {
+    let stdlib = cached_stdlib_objs();
     let start = Instant::now();
     let mut pipeline = CompilationPipeline::new();
     pipeline.set_write_artifacts(false);
@@ -46,10 +47,8 @@ pub fn compile_with_knobs(src: &str, knobs: Knobs) -> Result<Compiled, String> {
         .assemble(&user_tokens)
         .map_err(|e| format!("assemble failed: {e:?}"))?;
 
-    let mut modules: Vec<(&str, &AssembledOutput)> = cached_stdlib_objs()
-        .iter()
-        .map(|(n, o)| (n.as_str(), o))
-        .collect();
+    let mut modules: Vec<(&str, &AssembledOutput)> =
+        stdlib.iter().map(|(n, o)| (n.as_str(), o)).collect();
     modules.push(("user", &user_obj));
     let assembled = pipeline
         .link_assembled_objects(&modules)
