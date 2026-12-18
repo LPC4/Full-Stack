@@ -46,7 +46,7 @@ The RISC-V logo is a separate identity asset.
 
 The generator lists illustrated chapters in source order. The first is at the bottom.
 Adding or moving an opener updates the numbers, links and bookmarks on every chapter.
-The Intro image stands alone. The shared `stack_sheet` and `stack_sheet_active` scenes
+The shared `stack_sheet` and `stack_sheet_active` scenes
 only need editing if the page shape or bookmark changes.
 
 ## Retained TikZ references

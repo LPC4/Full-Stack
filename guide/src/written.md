@@ -10,8 +10,6 @@ Full-Stack goes over the entire execution stack of computing: from binary instru
 operating system. It includes a virtual machine (VM), a compiler, assembler, and linker for a custom
 language, and a kernel that runs inside the VM.
 
-![A laptop runs a virtual RISC-V computer with its own processor, memory and console.](figures/chapter_intro.svg)
-
 In these documents we'll understand every layer and how it fits together, giving you what you need
 to build a similar project from scratch.
 
