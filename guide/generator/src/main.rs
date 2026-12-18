@@ -246,8 +246,16 @@ fn run() -> Result<(), String> {
     let source_out = staging.root.join("_source");
 
     let mut missing_figures = Vec::new();
+    let chapters = render::illustrated_chapters(&pages);
+    if !chapters.is_empty() {
+        for name in ["stack_sheet.svg", "stack_sheet_active.svg"] {
+            check_figure(name, &figures, &mut missing_figures);
+        }
+    }
     for (index, current) in pages.iter().enumerate() {
+        let chapter_map = render::chapter_map(&chapters, current);
         let context = render::Context {
+            chapter_map: chapter_map.as_deref(),
             path_to_guide_root: &current.route.path_to_guide_root(),
             path_to_site_root: &current.route.path_to_site_root(),
             figures: &figures,
@@ -318,22 +326,22 @@ fn run() -> Result<(), String> {
 
 // A broken figure reference should fail the build, not ship a broken image.
 fn collect_missing_figures(markdown: &str, figures: &Path, missing: &mut Vec<String>) {
-    let mut rest = markdown;
-    while let Some(at) = rest.find("](figures/") {
-        rest = &rest[at + 2..];
-        let Some(end) = rest.find(')') else { break };
-        let path = &rest[..end];
-        let name = path.trim_start_matches("figures/");
-        if !figures.join(name).is_file() {
-            missing.push(name.to_owned());
+    for (path, _) in render::images(markdown) {
+        if let Some(name) = path.strip_prefix("figures/") {
+            check_figure(name, figures, missing);
         }
-        if let Some(stem) = name.strip_suffix(".svg") {
-            let dark = format!("{stem}.dark.svg");
-            if !figures.join(&dark).is_file() {
-                missing.push(dark);
-            }
+    }
+}
+
+fn check_figure(name: &str, figures: &Path, missing: &mut Vec<String>) {
+    if !figures.join(name).is_file() {
+        missing.push(name.to_owned());
+    }
+    if let Some(stem) = name.strip_suffix(".svg") {
+        let dark = format!("{stem}.dark.svg");
+        if !figures.join(&dark).is_file() {
+            missing.push(dark);
         }
-        rest = &rest[end..];
     }
 }
 

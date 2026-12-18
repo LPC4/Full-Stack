@@ -94,7 +94,11 @@ when setting export dimensions and checking the result in the Guide.
 The TikZ sources under `guide/figures/source/` remain technical references. The empty legacy
 manifest prevents the old generator from replacing the manual exports.
 
-Figures retain a universal 1.9 CSS pixels per SVG/PDF unit, including on phones. A focusable
+Use the [chapter opener instructions](figures/README.md#add-a-chapter-opener) to extend
+the illustrated chapter stack. Openers fit the column and reflow on phones. Their labels
+use the Latin Excalifont file bundled with Excalidraw and its license in `theme/`.
+
+Lesson figures retain 1.9 CSS pixels per SVG/PDF unit, including on phones. A focusable
 viewport contains horizontal scrolling. The focused viewport
 keeps Left/Right arrow keys for scrolling, including at its edges.
 Page-navigation shortcuts apply outside figure viewports. The persistent image

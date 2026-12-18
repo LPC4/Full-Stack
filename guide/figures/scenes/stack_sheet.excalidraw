@@ -1,0 +1,404 @@
+{
+  "type": "excalidraw",
+  "version": 2,
+  "source": "https://excalidraw.com",
+  "elements": [
+    {
+      "id": "line-0",
+      "type": "line",
+      "x": 19,
+      "y": 37,
+      "width": 184,
+      "height": 43,
+      "angle": 0,
+      "strokeColor": "#637890",
+      "backgroundColor": "#f2f5f9",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": "export-frame",
+      "roundness": null,
+      "seed": 52273660,
+      "version": 2,
+      "versionNonce": 1783110199,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1792156888082,
+      "link": null,
+      "locked": false,
+      "index": "a0",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          100,
+          34
+        ],
+        [
+          184,
+          0
+        ],
+        [
+          184,
+          9
+        ],
+        [
+          100,
+          43
+        ],
+        [
+          0,
+          9
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": null,
+      "lastCommittedPoint": null
+    },
+    {
+      "id": "line-1",
+      "type": "line",
+      "x": 119,
+      "y": 71,
+      "width": 0,
+      "height": 9,
+      "angle": 0,
+      "strokeColor": "#637890",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": "export-frame",
+      "roundness": null,
+      "seed": 52273660,
+      "version": 2,
+      "versionNonce": 1783110199,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1792156888082,
+      "link": null,
+      "locked": false,
+      "index": "a1",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          9
+        ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": null,
+      "lastCommittedPoint": null
+    },
+    {
+      "id": "line-2",
+      "type": "line",
+      "x": 19,
+      "y": 37,
+      "width": 184,
+      "height": 67,
+      "angle": 0,
+      "strokeColor": "#637890",
+      "backgroundColor": "#ffffff",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": "export-frame",
+      "roundness": null,
+      "seed": 52273660,
+      "version": 2,
+      "versionNonce": 1783110199,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1792156888082,
+      "link": null,
+      "locked": false,
+      "index": "a2",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          84,
+          -33
+        ],
+        [
+          184,
+          0
+        ],
+        [
+          100,
+          34
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": null,
+      "lastCommittedPoint": null
+    },
+    {
+      "id": "line-3",
+      "type": "line",
+      "x": 94,
+      "y": 45,
+      "width": 30,
+      "height": 12,
+      "angle": 0,
+      "strokeColor": "#637890",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 1.6,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": "export-frame",
+      "roundness": null,
+      "seed": 52273660,
+      "version": 2,
+      "versionNonce": 1783110199,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1792156888082,
+      "link": null,
+      "locked": false,
+      "index": "a3",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          30,
+          -12
+        ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": null,
+      "lastCommittedPoint": null
+    },
+    {
+      "id": "line-4",
+      "type": "line",
+      "x": 107,
+      "y": 49,
+      "width": 30,
+      "height": 12,
+      "angle": 0,
+      "strokeColor": "#637890",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 1.6,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": "export-frame",
+      "roundness": null,
+      "seed": 52273660,
+      "version": 2,
+      "versionNonce": 1783110199,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1792156888082,
+      "link": null,
+      "locked": false,
+      "index": "a4",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          30,
+          -12
+        ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": null,
+      "lastCommittedPoint": null
+    },
+    {
+      "id": "line-5",
+      "type": "line",
+      "x": 120,
+      "y": 53,
+      "width": 30,
+      "height": 12,
+      "angle": 0,
+      "strokeColor": "#637890",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 1.6,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": "export-frame",
+      "roundness": null,
+      "seed": 52273660,
+      "version": 2,
+      "versionNonce": 1783110199,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1792156888082,
+      "link": null,
+      "locked": false,
+      "index": "a5",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          30,
+          -12
+        ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": null,
+      "lastCommittedPoint": null
+    },
+    {
+      "id": "line-6",
+      "type": "line",
+      "x": 210,
+      "y": 37,
+      "width": 46,
+      "height": 0,
+      "angle": 0,
+      "strokeColor": "#637890",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 1.6,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": "export-frame",
+      "roundness": null,
+      "seed": 52273660,
+      "version": 2,
+      "versionNonce": 1783110199,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 1792156888082,
+      "link": null,
+      "locked": false,
+      "index": "a6",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          46,
+          0
+        ]
+      ],
+      "startBinding": null,
+      "endBinding": null,
+      "startArrowhead": null,
+      "endArrowhead": null,
+      "lastCommittedPoint": null
+    },
+    {
+      "id": "dot-7",
+      "type": "ellipse",
+      "x": 253,
+      "y": 34,
+      "width": 6,
+      "height": 6,
+      "angle": 0,
+      "strokeColor": "#637890",
+      "backgroundColor": "#637890",
+      "fillStyle": "solid",
+      "strokeWidth": 1.5,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": "export-frame",
+      "roundness": null,
+      "seed": 244659845,
+      "version": 1,
+      "versionNonce": 244659845,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 0,
+      "link": null,
+      "locked": false,
+      "index": "a7"
+    },
+    {
+      "id": "export-frame",
+      "type": "frame",
+      "x": 0,
+      "y": 0,
+      "width": 268,
+      "height": 84,
+      "angle": 0,
+      "strokeColor": "#202b39",
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "groupIds": [],
+      "frameId": null,
+      "roundness": null,
+      "seed": 1,
+      "version": 1,
+      "versionNonce": 1,
+      "isDeleted": false,
+      "boundElements": [],
+      "updated": 0,
+      "link": null,
+      "locked": false,
+      "name": "Export",
+      "index": "a8"
+    }
+  ],
+  "appState": {
+    "viewBackgroundColor": "#ffffff",
+    "gridSize": 20,
+    "gridStep": 5,
+    "gridModeEnabled": false
+  },
+  "files": {}
+}

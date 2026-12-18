@@ -19,6 +19,11 @@ value moves, what changes, or how the parts fit together. Keep the explanation i
 
 ## Export and review
 
+Chapter openers use a separate illustration and a linked stack of chapters. Keep text for
+the chapter labels and number in the generated HTML. The shared page and bookmark frames
+are 268 by 84 units. Both align their connector at the same point. On narrow screens the
+stack sits above the illustration. The introductory laptop scales to fit the column.
+
 1. Save editable masters in `scenes/<id>.excalidraw` and `scenes/<id>.dark.excalidraw`.
    Match text, line breaks, element positions and frame bounds in both themes.
 2. Export each theme directly, with fonts embedded and automatic dark mode off. Export the

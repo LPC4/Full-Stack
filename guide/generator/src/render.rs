@@ -2,13 +2,14 @@
 
 use crate::code;
 use crate::repository::{Catalog, is_ide_source, validate_path};
-use crate::split::slugify;
+use crate::split::{Level, Page, slugify};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd, html};
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
 pub struct Context<'a> {
+    pub chapter_map: Option<&'a str>,
     pub path_to_guide_root: &'a str,
     pub path_to_site_root: &'a str,
     pub figures: &'a Path,
@@ -122,6 +123,54 @@ fn figure_size(path: &Path) -> Option<(u32, u32)> {
     ))
 }
 
+const CHAPTER_ART: &str = "figures/chapter_";
+
+pub fn images(markdown: &str) -> impl Iterator<Item = (String, String)> {
+    Parser::new_ext(markdown, options()).filter_map(|event| match event {
+        Event::Start(Tag::Image {
+            dest_url, title, ..
+        }) => Some((dest_url.into_string(), title.into_string())),
+        _ => None,
+    })
+}
+
+pub fn illustrated_chapters(pages: &[Page]) -> Vec<(&Page, String)> {
+    pages
+        .iter()
+        .filter(|page| page.level == Level::Chapter)
+        .filter_map(|page| {
+            let (_, label) = images(&page.body).find(|(path, _)| path.starts_with(CHAPTER_ART))?;
+            let label = if label.is_empty() {
+                code::escape(&page.title)
+            } else {
+                code::escape(&label)
+            };
+            Some((page, label))
+        })
+        .collect()
+}
+
+pub fn chapter_map(chapters: &[(&Page, String)], current: &Page) -> Option<String> {
+    let index = chapters
+        .iter()
+        .position(|(page, _)| page.route == current.route)?;
+    let number = index + 1;
+    let mut rows = Vec::new();
+    for (i, (chapter, label)) in chapters.iter().enumerate() {
+        let href = chapter.route.href_from(&current.route);
+        let active = if i == index {
+            r#" aria-current="page""#
+        } else {
+            ""
+        };
+        rows.push(format!(r#"<li><a href="{href}"{active}>{label}</a></li>"#));
+    }
+    let links = rows.concat();
+    Some(format!(
+        r#"<ol class="chapter-stack" aria-label="Guide chapters">{links}</ol><span class="chapter-number">Chapter {number}</span>"#
+    ))
+}
+
 fn figure_html(dest: &str, alt: &str, ctx: &Context<'_>) -> String {
     let root = ctx.path_to_guide_root;
     let name = dest.rsplit('/').next().unwrap_or(dest);
@@ -148,8 +197,13 @@ fn figure_html(dest: &str, alt: &str, ctx: &Context<'_>) -> String {
     } else {
         (String::new(), "")
     };
+    let image = format!(r#"<div role="img" aria-label="{alt_attr}">{light}{dark}</div>"#);
+    if dest.starts_with(CHAPTER_ART) {
+        let map = ctx.chapter_map.unwrap_or_default();
+        return format!(r#"<figure class="figure opener{kind}">{map}{image}</figure>"#);
+    }
     format!(
-        "<figure class=\"figure{kind}\" role=\"presentation\"><div class=\"figure-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Diagram (scroll horizontally when needed)\"><div role=\"img\" aria-label=\"{alt_attr}\">{light}{dark}</div></div></figure>"
+        "<figure class=\"figure{kind}\" role=\"presentation\"><div class=\"figure-viewport\" tabindex=\"0\" role=\"region\" aria-label=\"Diagram (scroll horizontally when needed)\">{image}</div></figure>"
     )
 }
 
@@ -330,12 +384,44 @@ mod tests {
             ])
         });
         Context {
+            chapter_map: None,
             path_to_guide_root: "../../",
             path_to_site_root: "../../../",
             figures: Path::new("does-not-exist"),
             repository: &CATALOG,
             repository_url: Some("https://github.com/LPC4/Full-Stack"),
         }
+    }
+
+    #[test]
+    fn chapter_stack_follows_illustrated_chapters_in_source_order() {
+        let pages = crate::split::split(
+            "Intro",
+            r#"
+## CPU
+![Chip](figures/chapter_cpu.svg)
+### Registers
+## Draft
+~~~md
+![Example](figures/chapter_example.svg)
+~~~
+## Devices
+![Console](figures/chapter_io.svg "I/O & devices")
+## The kernel
+![Kernel](figures/chapter_kernel.svg)
+"#,
+        );
+        let chapters = illustrated_chapters(&pages);
+        assert_eq!(chapters.len(), 3);
+        assert!(chapter_map(&chapters, &pages[2]).is_none());
+        assert!(chapter_map(&chapters, &pages[3]).is_none());
+        let first = chapter_map(&chapters, &pages[1]).expect("first chapter");
+        assert!(first.contains(r#"href="../the-kernel/""#));
+        assert!(first.contains("I/O &amp; devices"));
+        let last = chapter_map(&chapters, &pages[5]).expect("new chapter");
+        assert!(last.contains("Chapter 3"));
+        assert_eq!(last.matches("aria-current").count(), 1);
+        assert!(last.contains(r#"aria-current="page">The kernel"#));
     }
 
     #[test]

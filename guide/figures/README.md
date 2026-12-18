@@ -1,7 +1,7 @@
 # Guide figures
 
 Teaching figures use editable Excalidraw scenes and committed light/navy SVG exports.
-All 48 drawings live in `scenes/`, with one light and one navy master per figure.
+Drawings live in `scenes/`, with one light and one navy master per figure.
 Use `scenes/load_store_data_flow.excalidraw` for instruction labels and
 `scenes/the_stack_and_the_heap.excalidraw` for memory layouts. Handwritten headings introduce
 the idea. Monospace labels show exactly what to type or read back in the debugger.
@@ -32,9 +32,26 @@ Keep labels to a word or a short phrase. Put explanations in `guide/src/written.
 The site only copies SVG/PNG assets. It does not need Excalidraw, Node, Python, or LaTeX.
 The RISC-V logo is a separate identity asset.
 
+## Add a chapter opener
+
+1. Draw the chapter's subject and a short caption in a 390 by 320 frame. Use
+   `scenes/chapter_cpu.excalidraw` as a starting point. Leave the number and stack out.
+2. Save both themes as `chapter_<topic>` using the export steps above.
+3. Place one image after the opening paragraph of the chapter, before its first `###`.
+   The optional image title shortens a long heading in the stack.
+
+```markdown
+![The CPU writes a character to the console.](figures/chapter_io.svg "Memory Mapped I/O")
+```
+
+The generator lists illustrated chapters in source order. The first is at the bottom.
+Adding or moving an opener updates the numbers, links and bookmarks on every chapter.
+The Intro image stands alone. The shared `stack_sheet` and `stack_sheet_active` scenes
+only need editing if the page shape or bookmark changes.
+
 ## Retained TikZ references
 
-The `source/*.tex` files remain as technical references. All 48 installed SVG pairs now come
+The `source/*.tex` files remain as technical references. The installed SVG pairs come
 from the individual Excalidraw masters in `scenes/`. The legacy `figures.toml` contains an empty list so the old generator
 cannot overwrite the new assets. Its historical colors and styles remain in `palette.toml`
 and `source/styles.tex`; it does not process Excalidraw files.

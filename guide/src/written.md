@@ -10,6 +10,8 @@ Full-Stack goes over the entire execution stack of computing: from binary instru
 operating system. It includes a virtual machine (VM), a compiler, assembler, and linker for a custom
 language, and a kernel that runs inside the VM.
 
+![A laptop runs a virtual RISC-V computer with its own processor, memory and console.](figures/chapter_intro.svg)
+
 In these documents we'll understand every layer and how it fits together, giving you what you need
 to build a similar project from scratch.
 
@@ -40,6 +42,8 @@ Let's begin with the basics.
 
 At the very bottom of the project sits an emulated RISC-V VM. That sounds really scary, but it's
 nothing more than a machine that reads and executes very simple instructions.
+
+![The virtual machine's RV64 processor executes RISC-V instructions.](figures/chapter_cpu.svg)
 
 RISC-V is an *instruction set architecture* (ISA), which basically means it specifies the basic
 instructions a CPU can perform: add two things, subtract values from each other, and so on. These
@@ -752,6 +756,8 @@ inspect the registers while they execute. And at the end of our programs the mac
 spinning idly forever. We need something that actually starts outputting stuff. This is where
 *memory mapped input / output* (MMIO) comes in.
 
+![The CPU writes a character to a device and the letter A appears on the console.](figures/chapter_io.svg "Memory Mapped I/O")
+
 To understand this fully, we'll have to start looking into more of the computer's hardware.
 
 ### Bit Representations
@@ -985,6 +991,8 @@ So far everything we've written has been tested on my own virtual machine, so yo
 this runs on real hardware too. That's what we'll be looking at now. Let me preface this by saying
 that I won't really be going over any new concepts in this chapter, I'll just show you how the code
 we've been running on my emulated RV64 CPU would run on different hardware.
+
+![The same RISC-V program targets the project's RV64 virtual machine and QEMU virt.](figures/chapter_qemu.svg "QEMU")
 
 To demonstrate this we'll be using QEMU. QEMU is an emulator you've probably heard of. Most people
 use it as something that runs Linux on their laptop, but that's only part of what it does. In that
@@ -1244,6 +1252,8 @@ As I said before, writing code in assembly does not scale very well. It is slow 
 to debug and has a lot of repetition. That does not make large assembly programs impossible: the
 original [RollerCoaster Tycoon](https://www.chrissawyer.com/faq3.htm) was written almost entirely in
 x86 assembly. It just takes a lot more work.
+
+![The compiler translates HLL source into machine code.](figures/chapter_hll.svg)
 
 That is why people started inventing higher-level languages. Early languages such as Lisp and COBOL
 already made programs easier to express than assembly, and C later made it practical to write
@@ -1637,6 +1647,8 @@ instruction is not in `main`. You land in a file called
 small piece of code that wraps your program so it can start and stop cleanly without you having to
 interact with any type of hardware or assembly.
 
+![The runtime starts the program, calls main and handles its exit.](figures/chapter_runtime.svg)
+
 Let's go over it.
 
 ### Entry stub
@@ -1853,6 +1865,8 @@ Every language ends up needing the same handful of things: printing, reading inp
 managing memory. Rewriting all of that for every single program would be pointless, so most
 languages ship it prebuilt as a standard library. HLL does so too, this chapter goes over some of
 the most useful pieces of mine.
+
+![The library provides reusable tools for input and output, memory, arrays and strings.](figures/chapter_library.svg)
 
 The library lives under [crates/os-runtime/stdlib](repo:crates/os-runtime/stdlib/stdlib.build).
 You've already seen two of its modules:

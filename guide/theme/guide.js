@@ -549,7 +549,7 @@
   }
 
   function isGuideLink(link) {
-    if (!link || !link.matches(".chapter-list a, .pagenav a, a.brand")) return false;
+    if (!link || !link.matches(".chapter-list a, .chapter-stack a, .pagenav a, a.brand")) return false;
     if (link.hasAttribute("download") || (link.target && link.target !== "_self")) return false;
     var url = new URL(link.href, window.location.href);
     return url.origin === window.location.origin && /^https?:$/.test(url.protocol);
