@@ -4,9 +4,11 @@ use asm_to_binary::AssembledOutput;
 use full_stack::compilation_pipeline::CompilationPipeline;
 use hll_to_ir::TargetMode;
 use std::fmt;
+#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use virtual_machine::bus::ELF_LOAD_BASE;
@@ -145,16 +147,26 @@ pub fn compile_hll_to_elf(source: &str) -> Vec<u8> {
     assembled.to_elf(ELF_LOAD_BASE)
 }
 
-#[cfg_attr(
-    target_os = "windows",
-    expect(dead_code, reason = "used by the Linux runner")
-)]
+#[cfg(target_os = "linux")]
 fn write_temp_elf(elf: &[u8]) -> Result<PathBuf, QemuError> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!("fst_qemu_{}_{}.elf", std::process::id(), seq));
-    std::fs::write(&path, elf)
-        .map_err(|e| QemuError::Failed(format!("failed to write ELF {path:?}: {e}")))?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(&path)
+        .map_err(|e| QemuError::Failed(format!("failed to create ELF {path:?}: {e}")))?;
+    if let Err(e) = file.write_all(elf) {
+        drop(std::fs::remove_file(&path));
+        return Err(QemuError::Failed(format!(
+            "failed to write ELF {path:?}: {e}"
+        )));
+    }
     Ok(path)
 }
 
