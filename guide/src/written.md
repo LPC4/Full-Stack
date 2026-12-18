@@ -41,9 +41,17 @@ Let's begin with the basics.
 At the very bottom of the project sits an emulated RISC-V VM. That sounds really scary, but it's
 nothing more than a machine that reads and executes very simple instructions.
 
-Here's one of them. The CPU adds the numbers in `t0` and `t1` and puts the answer in `t2`.
+What happens when the CPU reaches the end of a program? For the first few lessons, we'll
+end our programs like this.
 
-![The instruction add t2, t0, t1 adds 5 from t0 to 3 from t1 and stores 8 in t2.](figures/adding_two_numbers.svg)
+```asm
+done:
+    j done
+```
+
+`done` is just a name we gave this spot in the program. The `j` means "jump", so the CPU
+jumps right back to the same instruction. Our program has finished its work, but the CPU
+will happily keep jumping forever.
 
 RISC-V is an *instruction set architecture* (ISA), which basically means it specifies the basic
 instructions a CPU can perform: add two things, subtract values from each other, and so on. These
