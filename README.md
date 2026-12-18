@@ -187,13 +187,13 @@ cargo run --release --no-default-features --bin fsc -- help
 cargo test --workspace
 
 # Browser IDE
-cargo install --locked trunk
+cargo install --locked --version 0.21.14 trunk
 trunk serve            # dev server with hot-reload
 trunk build --release  # static bundle in dist/
 ```
 
-For the [Guide preview](guide/README.md), install `wasm-pack` and run
-`cargo run -p full_stack_guide -- serve --root guide`. Open
+For the [Guide preview](guide/README.md), run `cargo install --locked --version 0.15.0 wasm-pack`
+and then `cargo run -p full_stack_guide -- serve --root guide`. Open
 [localhost:8000/guide/](http://localhost:8000/guide/). Runnable examples need HTTP.
 
 

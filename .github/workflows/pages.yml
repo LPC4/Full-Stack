@@ -42,7 +42,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Install Trunk
-        run: cargo install --locked trunk
+        run: cargo install --locked --version 0.21.14 trunk
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
@@ -60,7 +60,7 @@ jobs:
         run: trunk build --release --public-url "$PUBLIC_URL"
 
       - name: Install wasm-pack
-        run: cargo install --locked wasm-pack
+        run: cargo install --locked --version 0.15.0 wasm-pack
 
       # Adds only the Guide-owned trees to Trunk's existing dist directory.
       - name: Build Guide
