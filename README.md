@@ -1,22 +1,31 @@
 # Full-Stack
 
-[![Demo](https://img.shields.io/badge/Demo-GitHub_Pages-5e8c61?logo=github)](https://lpc4.github.io/Full-Stack/)
-[![License](https://img.shields.io/badge/License-MIT_%2F_Apache--2.0-5e8c61)](#license)
+[Open the IDE](https://lpc4.github.io/Full-Stack/) ·
+[Read the Guide](https://lpc4.github.io/Full-Stack/guide/) ·
+[Build locally](#getting-started) · [License](#license)
 
-Full-Stack is a self-contained compiler pipeline for a small systems language (HLL).
-It carries source all the way to machine code and runs the result on a built-in
-RISC-V CPU, with every stage inspectable in a graphical IDE:
+Follow a line of HLL from source code to a running RISC-V machine. The IDE lets you
+inspect each compiler stage, step through instructions and watch registers change.
+The compiler, assembler, linker and virtual machine run locally, even in the browser.
 
 ```
-HLL source -> IR -> RISC-V assembly -> ELF object -> virtual machine
+HLL source -> typed IR -> RISC-V assembly -> ELF object -> executable -> RV64 VM
 ```
 
-The whole toolchain is written in Rust and runs either natively (egui desktop IDE
-and a `fsc` CLI) or fully client-side in the browser via WebAssembly, VM included.
-The kernel target boots a real S-mode operating system on the VM: paging, processes,
-a filesystem, an interactive shell, a line editor, and a compiler toolchain that runs
-inside the VM so you can write, compile, assemble, and run a program without ever
-leaving the machine.
+## Try a first program
+
+1. [Open the sum lesson](https://lpc4.github.io/Full-Stack/?file=programs%2Flessons%2F01_sum%2Fsum.s).
+   The loop adds the numbers from 1 through 10.
+2. Click **debug**, then **CPU**. Click **clear** under Breakpoints and click the
+   gutter beside `j done` on line 14 to set a breakpoint there.
+3. Use **step** to watch `t0` accumulate the sum, or press the play button to reach
+   `done`. Look for `37` in the last two hex digits of `t0`. That's 55 in decimal.
+   The last jump loops there so you can inspect the machine. Stop when you're finished.
+
+![Debugger paused at done with the sum 0x37 in register t0](assets/readme/debugger.png)
+
+Next, [open the HLL example](https://lpc4.github.io/Full-Stack/?file=programs%2Flessons%2F08_hll%2Fcompiler_pipeline.hll)
+and build it to see how `return 1 + 1` becomes RISC-V assembly.
 
 
 ## Highlights
@@ -164,27 +173,28 @@ See the [specifications](#documentation) for the full detail of each stage.
 
 ## Getting started
 
+Install Rust with [rustup](https://rustup.rs/) and run these commands from the repository
+root. The checked-in `rust-toolchain` selects Rust 1.92.0 and the WebAssembly target.
+
 ```sh
 # Native desktop IDE (egui)
-cargo build --release
 cargo run --release
 
-# CLI only (fsc)
-cargo build --release --bin fsc
-cargo run --release --bin fsc -- help
+# CLI without desktop dependencies
+cargo run --release --no-default-features --bin fsc -- help
 
-# Run the test suite
-cargo test
+# Run all workspace tests, including the slower kernel tests
+cargo test --workspace
 
-# Web build (requires trunk: cargo install trunk)
+# Browser IDE
+cargo install --locked trunk
 trunk serve            # dev server with hot-reload
 trunk build --release  # static bundle in dist/
 ```
 
-> The browser build runs the entire stack client-side, including the VM: you can
-> boot the kernel, use the shell, and run the framebuffer demos without installing
-> anything. A live build is hosted at
-> [lpc4.github.io/Full-Stack](https://lpc4.github.io/Full-Stack/).
+For the [Guide preview](guide/README.md), install `wasm-pack` and run
+`cargo run -p full_stack_guide -- serve --root guide`. Open
+[localhost:8000/guide/](http://localhost:8000/guide/). Runnable examples need HTTP.
 
 
 ## CLI (`fsc`)
@@ -208,8 +218,10 @@ fsc run        kernel.elf                         # load a pre-linked ELF
 |------|----------|
 | `src/` | The IDE: editor, machine dock, debugger, inspectors, pipeline, sessions |
 | `crates/hll-to-ir/` | Lexer, parser, semantic analysis, IR compiler, stdlib bundles |
+| `crates/hll-ir/` | Shared typed IR, operand traversal, and structural verification |
 | `crates/ir-to-asm/` | IR to RISC-V assembly: register allocation, slot coloring, peephole |
 | `crates/asm-to-binary/` | Assembler, linker, ELF output (executables and relocatable objects) |
+| `crates/riscv-model/` | Shared RISC-V register definitions and instruction encodings |
 | `crates/virtual-machine/` | VM: 5-stage CPU pipeline, caches, MMU, devices, bus |
 | `crates/os-runtime/` | Boot firmware, kernel sources, and standard library |
 | `crates/fs-utils/` | Shared `.build` manifest parser and syntax highlighting |
@@ -234,13 +246,21 @@ Each crate has a specification covering its design and contract.
 | VM and CPU | [`_VM_SPECIFICATION.md`](crates/virtual-machine/_VM_SPECIFICATION.md) |
 | OS and kernel runtime | [`_OS_SPECIFICATION.md`](crates/os-runtime/_OS_SPECIFICATION.md) |
 
-Each crate also has a `README.md` with its flow, public API, and module layout.
+The [Guide](https://lpc4.github.io/Full-Stack/guide/) connects these stages through
+runnable lessons. For example, [Functions](https://lpc4.github.io/Full-Stack/guide/cpus-and-assembly/functions/)
+shows where execution resumes after a call.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="guide/figures/function_call_and_return.dark.svg">
+  <img src="guide/figures/function_call_and_return.svg" width="540" alt="The first call to max saves the next instruction in ra and returns there with 12 in a0.">
+</picture>
 
 
 ## Testing
 
 ```sh
-cargo test
+cargo test --workspace --lib
+cargo test --workspace
 cargo test -- --nocapture   # show UART output
 ```
 
