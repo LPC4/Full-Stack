@@ -41,18 +41,6 @@ Let's begin with the basics.
 At the very bottom of the project sits an emulated RISC-V VM. That sounds really scary, but it's
 nothing more than a machine that reads and executes very simple instructions.
 
-What happens when the CPU reaches the end of a program? For the first few lessons, we'll
-end our programs like this.
-
-```asm
-done:
-    j done
-```
-
-`done` is just a name we gave this spot in the program. The `j` means "jump", so the CPU
-jumps right back to the same instruction. Our program has finished its work, but the CPU
-will happily keep jumping forever.
-
 RISC-V is an *instruction set architecture* (ISA), which basically means it specifies the basic
 instructions a CPU can perform: add two things, subtract values from each other, and so on. These
 are the smallest possible steps a program can be broken down into. Your computer at home does
