@@ -1,7 +1,7 @@
 # Guide figures
 
 Teaching figures use editable Excalidraw scenes and committed light/navy SVG exports.
-All 48 drawings live in `scenes/`, with one light and one navy master per figure.
+All 49 drawings live in `scenes/`, with one light and one navy master per figure.
 Use `scenes/load_store_data_flow.excalidraw` for instruction labels and
 `scenes/the_stack_and_the_heap.excalidraw` for memory layouts. Handwritten headings introduce
 the idea. Monospace labels show exactly what to type or read back in the debugger.
@@ -34,7 +34,7 @@ The RISC-V logo is a separate identity asset.
 
 ## Retained TikZ references
 
-The `source/*.tex` files remain as technical references. All 48 installed SVG pairs now come
+The `source/*.tex` files remain as technical references. All 49 installed SVG pairs now come
 from the individual Excalidraw masters in `scenes/`. The legacy `figures.toml` contains an empty list so the old generator
 cannot overwrite the new assets. Its historical colors and styles remain in `palette.toml`
 and `source/styles.tex`; it does not process Excalidraw files.

@@ -426,13 +426,13 @@ pre.code.wrapped .ln {
 .figure {
   --fig-w: min(var(--figure-max), 100cqw);
   width: var(--fig-w);
-  margin: 2.2em calc((100% - var(--fig-w)) / 2);
+  margin: 1.65em calc((100% - var(--fig-w)) / 2) 2.2em;
   padding: 0;
   background: var(--figure-bg);
   text-align: center;
 }
 .figure-viewport {
-  padding: 16px 0;
+  padding: 12px 0 16px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
 }
@@ -760,7 +760,7 @@ pre.code.wrapped .ln {
   .content { padding: 20px var(--nav-zone) 72px; }
   .nav-arrow { width: 34px; height: 34px; }
   .nav-arrow svg { width: 21px; height: 21px; }
-  .figure { margin-top: 24px; margin-bottom: 24px; }
+  .figure { margin-top: 18px; margin-bottom: 24px; }
   .pagenav { display: flex; justify-content: space-between; gap: 16px; padding: 16px; }
   .pagenav a {
     position: static;
@@ -795,7 +795,7 @@ pre.code.wrapped .ln {
   .topbar, .sidebar, .outline, .pagenav, .skip-link { display: none; }
   .content { padding: 0; }
   pre.code [class^="tk-"], .sandbox-highlight [class^="tk-"] { color: inherit; }
-  .figure { width: 100%; margin: 24px 0; break-inside: avoid; }
+  .figure { width: 100%; margin: 18px 0 24px; break-inside: avoid; }
   .figure-viewport { overflow: visible; }
   .figure-viewport > [role="img"] { width: 100%; }
   .figure img { max-width: 100%; }
