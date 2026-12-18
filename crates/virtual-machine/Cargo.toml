@@ -12,6 +12,8 @@ path = "src/lib.rs"
 os_runtime    = { path = "../os-runtime" }
 asm_to_binary = { path = "../asm-to-binary" }
 riscv_model   = { path = "../riscv-model" }
+rustc_apfloat = "0.2.3"
+ieee-apsqrt = "0.1.1"
 
 [lints]
 workspace = true

@@ -256,6 +256,14 @@ impl SystemBus {
         buf
     }
 
+    pub fn ram_snapshot(&self) -> crate::memory::RamSnapshot {
+        self.l1_cache.snapshot_ram()
+    }
+
+    pub fn load_ram_snapshot(&mut self, snapshot: &crate::memory::RamSnapshot) {
+        self.l1_cache.load_snapshot(snapshot);
+    }
+
     /// Replace RAM with `bytes` and drop every cached line cold (no writeback).
     pub fn load_ram_image(&mut self, bytes: &[u8]) {
         self.l1_cache.load_image(bytes);

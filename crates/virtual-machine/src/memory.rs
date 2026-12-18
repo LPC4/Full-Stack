@@ -3,6 +3,8 @@
 pub mod cache;
 pub mod ram;
 pub mod rom;
+mod snapshot;
+pub use snapshot::RamSnapshot;
 
 use crate::error::VmError;
 
@@ -19,6 +21,8 @@ pub trait RamImage {
     fn ram_base(&self) -> u64;
     fn write_image_into(&self, buf: &mut [u8]);
     fn load_image(&mut self, bytes: &[u8]);
+    fn snapshot_ram(&self) -> RamSnapshot;
+    fn load_snapshot(&mut self, snapshot: &RamSnapshot);
 }
 
 /// Every component in the memory hierarchy must implement this.

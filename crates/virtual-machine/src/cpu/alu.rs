@@ -7,6 +7,12 @@
 //! NaN-boxing convention: single-precision results have their upper 32 bits set to
 //! `0xFFFF_FFFF` so that the 64-bit FP register holds a valid NaN-boxed f32.
 
+use super::floating;
+use rustc_apfloat::{
+    Float as _,
+    ieee::{Double, Single},
+};
+
 // --- FP rounding mode constants (match RISC-V spec frm field) ---
 
 pub const RM_RNE: u8 = 0; // Round to Nearest, ties to Even
@@ -19,7 +25,6 @@ pub const RM_DYN: u8 = 7; // Dynamic (use fcsr.frm), caller resolves before call
 // --- Exception flag bits ---
 
 const NV: u8 = 0x10; // Invalid operation
-const DZ: u8 = 0x08; // Divide by zero
 const OF: u8 = 0x04; // Overflow
 const UF: u8 = 0x02; // Underflow
 const NX: u8 = 0x01; // Inexact
@@ -364,198 +369,55 @@ pub fn fp_flags_from_exact_s(exact: f64, result: f32) -> u8 {
     flags
 }
 
-// --- f64 flag detection helper, used by the D-extension operations ---
-
-fn flags_binary_d(a: f64, b: f64, result: f64) -> u8 {
-    let mut flags = 0u8;
-    if result.is_nan() && !a.is_nan() && !b.is_nan() {
-        flags |= NV;
-    }
-    if result.is_infinite() && !a.is_infinite() && !b.is_infinite() {
-        flags |= OF | NX;
-    } else if result.is_subnormal() {
-        // Subnormal result implies underflow; NX is almost certain for subnormals.
-        flags |= UF | NX;
-    }
-    flags
-}
-
-// --- F extension, single-precision arithmetic (exact via f64 promotion) ---
-
 pub fn fp_add_s(a: f32, b: f32, rm: u8) -> (u64, u8) {
-    if a.is_nan() || b.is_nan() {
-        return (canon_nan_s(), 0);
-    }
-    let exact = (a as f64) + (b as f64);
-    if exact.is_nan() {
-        return (canon_nan_s(), NV); // e.g., +inf + (-inf)
-    }
-    let result = f64_to_f32_with_rm(exact, rm);
-    let flags = fp_flags_from_exact_s(exact, result);
-    (box_f32(result), flags)
+    floating::binary_s(a, b, rm, Single::add_r)
 }
 
 pub fn fp_sub_s(a: f32, b: f32, rm: u8) -> (u64, u8) {
-    if a.is_nan() || b.is_nan() {
-        return (canon_nan_s(), 0);
-    }
-    let exact = (a as f64) - (b as f64);
-    if exact.is_nan() {
-        return (canon_nan_s(), NV);
-    }
-    let result = f64_to_f32_with_rm(exact, rm);
-    let flags = fp_flags_from_exact_s(exact, result);
-    (box_f32(result), flags)
+    floating::binary_s(a, b, rm, Single::sub_r)
 }
 
 pub fn fp_mul_s(a: f32, b: f32, rm: u8) -> (u64, u8) {
-    if a.is_nan() || b.is_nan() {
-        return (canon_nan_s(), 0);
-    }
-    let exact = (a as f64) * (b as f64);
-    if exact.is_nan() {
-        return (canon_nan_s(), NV); // e.g., inf * 0
-    }
-    let result = f64_to_f32_with_rm(exact, rm);
-    let flags = fp_flags_from_exact_s(exact, result);
-    (box_f32(result), flags)
+    floating::binary_s(a, b, rm, Single::mul_r)
 }
 
 /// DZ is set when a finite nonzero value is divided by zero.
 pub fn fp_div_s(a: f32, b: f32, rm: u8) -> (u64, u8) {
-    if a.is_nan() || b.is_nan() {
-        return (canon_nan_s(), 0);
-    }
-    let exact = (a as f64) / (b as f64);
-    if exact.is_nan() {
-        // 0 / 0 -> NaN, NV
-        return (canon_nan_s(), NV);
-    }
-    let mut flags = 0u8;
-    // DZ: finite non-zero / 0
-    if b == 0.0 && a.is_finite() && a != 0.0 {
-        flags |= DZ;
-        // Result is +/-inf; infinite / 0 is not an overflow.
-        let bits = if a > 0.0 {
-            box_f32(f32::INFINITY)
-        } else {
-            box_f32(f32::NEG_INFINITY)
-        };
-        return (bits, flags);
-    }
-    let result = f64_to_f32_with_rm(exact, rm);
-    flags |= fp_flags_from_exact_s(exact, result);
-    (box_f32(result), flags)
+    floating::binary_s(a, b, rm, Single::div_r)
 }
 
 /// NV is set when the input is strictly negative (not NaN).
 pub fn fp_sqrt_s(a: f32, rm: u8) -> (u64, u8) {
-    if a.is_nan() {
-        return (canon_nan_s(), 0);
-    }
-    if a < 0.0 {
-        return (canon_nan_s(), NV);
-    }
-    // For sqrt, use f64 sqrt for a more-precise intermediate.
-    let exact = (a as f64).sqrt();
-    let result = f64_to_f32_with_rm(exact, rm);
-    let flags = fp_flags_from_exact_s(exact, result);
-    (box_f32(result), flags)
+    floating::sqrt_s(a, rm)
 }
 
 // --- D extension, double-precision arithmetic ---
 
-pub fn fp_add_d(a: f64, b: f64, _rm: u8) -> (u64, u8) {
-    let result = a + b;
-    let flags = flags_binary_d(a, b, result);
-    let bits = if result.is_nan() {
-        canon_nan_d()
-    } else {
-        box_f64(result)
-    };
-    (bits, flags)
+pub fn fp_add_d(a: f64, b: f64, rm: u8) -> (u64, u8) {
+    floating::binary_d(a, b, rm, Double::add_r)
 }
 
-pub fn fp_sub_d(a: f64, b: f64, _rm: u8) -> (u64, u8) {
-    let result = a - b;
-    let flags = flags_binary_d(a, b, result);
-    let bits = if result.is_nan() {
-        canon_nan_d()
-    } else {
-        box_f64(result)
-    };
-    (bits, flags)
+pub fn fp_sub_d(a: f64, b: f64, rm: u8) -> (u64, u8) {
+    floating::binary_d(a, b, rm, Double::sub_r)
 }
 
-pub fn fp_mul_d(a: f64, b: f64, _rm: u8) -> (u64, u8) {
-    let result = a * b;
-    let flags = flags_binary_d(a, b, result);
-    let bits = if result.is_nan() {
-        canon_nan_d()
-    } else {
-        box_f64(result)
-    };
-    (bits, flags)
+pub fn fp_mul_d(a: f64, b: f64, rm: u8) -> (u64, u8) {
+    floating::binary_d(a, b, rm, Double::mul_r)
 }
 
-pub fn fp_div_d(a: f64, b: f64, _rm: u8) -> (u64, u8) {
-    let result = a / b;
-    let mut flags = flags_binary_d(a, b, result);
-    if b == 0.0 && a.is_finite() && a != 0.0 {
-        flags |= DZ;
-    }
-    let bits = if result.is_nan() {
-        canon_nan_d()
-    } else {
-        box_f64(result)
-    };
-    (bits, flags)
+pub fn fp_div_d(a: f64, b: f64, rm: u8) -> (u64, u8) {
+    floating::binary_d(a, b, rm, Double::div_r)
 }
 
-pub fn fp_sqrt_d(a: f64, _rm: u8) -> (u64, u8) {
-    let result = a.sqrt();
-    let mut flags = 0u8;
-    if result.is_nan() && !a.is_nan() {
-        flags |= NV;
-    } else if result.is_subnormal() {
-        flags |= UF | NX;
-    }
-    let bits = if result.is_nan() {
-        canon_nan_d()
-    } else {
-        box_f64(result)
-    };
-    (bits, flags)
+pub fn fp_sqrt_d(a: f64, rm: u8) -> (u64, u8) {
+    floating::sqrt_d(a, rm)
 }
 
 // --- FCVT.S.D, convert f64 to f32 with rounding mode and full flag detection ---
 
 /// Convert a double-precision value to single-precision with explicit rounding.
 pub fn fp_cvt_d_to_s(val: f64, rm: u8) -> (u64, u8) {
-    if val.is_nan() {
-        // NaN -> NaN conversion is exact; no flags.
-        return (canon_nan_s(), 0);
-    }
-    let result = f64_to_f32_with_rm(val, rm);
-    let mut flags = 0u8;
-    if result.is_infinite() && val.is_finite() {
-        flags |= OF | NX;
-    } else if !result.is_nan() {
-        if (result as f64) != val {
-            flags |= NX;
-        }
-        if result.is_subnormal() && (flags & NX) != 0 {
-            flags |= UF;
-        }
-    }
-    (
-        if result.is_nan() {
-            canon_nan_s()
-        } else {
-            box_f32(result)
-        },
-        flags,
-    )
+    floating::narrow(val, rm)
 }
 
 // --- Sign-injection (no rounding, no flags) ---
@@ -598,15 +460,29 @@ pub fn fp_sgnjx_d(a: f64, b: f64) -> u64 {
 
 // --- Min / Max (RISC-V 2.2: NaN propagation, if one input is NaN, return the other) ---
 
+fn signaling_s(value: f32) -> bool {
+    value.is_nan() && value.to_bits() & 0x0040_0000 == 0
+}
+
 pub fn fp_min_s(a: f32, b: f32) -> (u64, u8) {
     let result = if a.is_nan() {
         b
     } else if b.is_nan() {
         a
+    } else if a == 0.0 && b == 0.0 {
+        if a.is_sign_negative() || b.is_sign_negative() {
+            -0.0
+        } else {
+            0.0
+        }
     } else {
         a.min(b)
     };
-    let flags = if a.is_nan() || b.is_nan() { NV } else { 0 };
+    let flags = if signaling_s(a) || signaling_s(b) {
+        NV
+    } else {
+        0
+    };
     let bits = if result.is_nan() {
         canon_nan_s()
     } else {
@@ -620,10 +496,20 @@ pub fn fp_max_s(a: f32, b: f32) -> (u64, u8) {
         b
     } else if b.is_nan() {
         a
+    } else if a == 0.0 && b == 0.0 {
+        if a.is_sign_negative() && b.is_sign_negative() {
+            -0.0
+        } else {
+            0.0
+        }
     } else {
         a.max(b)
     };
-    let flags = if a.is_nan() || b.is_nan() { NV } else { 0 };
+    let flags = if signaling_s(a) || signaling_s(b) {
+        NV
+    } else {
+        0
+    };
     let bits = if result.is_nan() {
         canon_nan_s()
     } else {
@@ -632,15 +518,29 @@ pub fn fp_max_s(a: f32, b: f32) -> (u64, u8) {
     (bits, flags)
 }
 
+fn signaling_d(value: f64) -> bool {
+    value.is_nan() && value.to_bits() & 0x0008_0000_0000_0000 == 0
+}
+
 pub fn fp_min_d(a: f64, b: f64) -> (u64, u8) {
     let result = if a.is_nan() {
         b
     } else if b.is_nan() {
         a
+    } else if a == 0.0 && b == 0.0 {
+        if a.is_sign_negative() || b.is_sign_negative() {
+            -0.0
+        } else {
+            0.0
+        }
     } else {
         a.min(b)
     };
-    let flags = if a.is_nan() || b.is_nan() { NV } else { 0 };
+    let flags = if signaling_d(a) || signaling_d(b) {
+        NV
+    } else {
+        0
+    };
     let bits = if result.is_nan() {
         canon_nan_d()
     } else {
@@ -654,10 +554,20 @@ pub fn fp_max_d(a: f64, b: f64) -> (u64, u8) {
         b
     } else if b.is_nan() {
         a
+    } else if a == 0.0 && b == 0.0 {
+        if a.is_sign_negative() && b.is_sign_negative() {
+            -0.0
+        } else {
+            0.0
+        }
     } else {
         a.max(b)
     };
-    let flags = if a.is_nan() || b.is_nan() { NV } else { 0 };
+    let flags = if signaling_d(a) || signaling_d(b) {
+        NV
+    } else {
+        0
+    };
     let bits = if result.is_nan() {
         canon_nan_d()
     } else {
@@ -670,7 +580,14 @@ pub fn fp_max_d(a: f64, b: f64) -> (u64, u8) {
 
 pub fn fp_feq_s(a: f32, b: f32) -> (u64, u8) {
     if a.is_nan() || b.is_nan() {
-        (0, NV)
+        (
+            0,
+            if signaling_s(a) || signaling_s(b) {
+                NV
+            } else {
+                0
+            },
+        )
     } else {
         ((a == b) as u64, 0)
     }
@@ -694,7 +611,14 @@ pub fn fp_fle_s(a: f32, b: f32) -> (u64, u8) {
 
 pub fn fp_feq_d(a: f64, b: f64) -> (u64, u8) {
     if a.is_nan() || b.is_nan() {
-        (0, NV)
+        (
+            0,
+            if signaling_d(a) || signaling_d(b) {
+                NV
+            } else {
+                0
+            },
+        )
     } else {
         ((a == b) as u64, 0)
     }
@@ -759,164 +683,42 @@ pub fn fp_fclass_d(a: f64) -> u64 {
     }
 }
 
-// --- Fused multiply-add (F extension), exact via f64 promotion ---
-// f32 FMA runs in f64: the product (<= 48 bits) and sum (<= 49 bits) fit exactly
-// in a 53-bit mantissa, so only the final rounding back to f32 is inexact.
+// --- Fused multiply-add ---
 
 pub fn fp_fmadd_s(rs1: f32, rs2: f32, rs3: f32, rm: u8) -> (u64, u8) {
-    if rs1.is_nan() || rs2.is_nan() || rs3.is_nan() {
-        return (canon_nan_s(), 0);
-    }
-    let exact = (rs1 as f64) * (rs2 as f64) + (rs3 as f64);
-    if exact.is_nan() {
-        return (canon_nan_s(), NV);
-    }
-    let result = f64_to_f32_with_rm(exact, rm);
-    let flags = fp_flags_from_exact_s(exact, result);
-    (
-        if result.is_nan() {
-            canon_nan_s()
-        } else {
-            box_f32(result)
-        },
-        flags,
-    )
+    floating::fma_s(rs1, rs2, rs3, rm)
 }
 
 pub fn fp_fmsub_s(rs1: f32, rs2: f32, rs3: f32, rm: u8) -> (u64, u8) {
-    if rs1.is_nan() || rs2.is_nan() || rs3.is_nan() {
-        return (canon_nan_s(), 0);
-    }
-    let exact = (rs1 as f64) * (rs2 as f64) - (rs3 as f64);
-    if exact.is_nan() {
-        return (canon_nan_s(), NV);
-    }
-    let result = f64_to_f32_with_rm(exact, rm);
-    let flags = fp_flags_from_exact_s(exact, result);
-    (
-        if result.is_nan() {
-            canon_nan_s()
-        } else {
-            box_f32(result)
-        },
-        flags,
-    )
+    floating::fma_s(rs1, rs2, -rs3, rm)
 }
 
 /// -(rs1 * rs2) + rs3
 pub fn fp_fnmsub_s(rs1: f32, rs2: f32, rs3: f32, rm: u8) -> (u64, u8) {
-    if rs1.is_nan() || rs2.is_nan() || rs3.is_nan() {
-        return (canon_nan_s(), 0);
-    }
-    let exact = -((rs1 as f64) * (rs2 as f64)) + (rs3 as f64);
-    if exact.is_nan() {
-        return (canon_nan_s(), NV);
-    }
-    let result = f64_to_f32_with_rm(exact, rm);
-    let flags = fp_flags_from_exact_s(exact, result);
-    (
-        if result.is_nan() {
-            canon_nan_s()
-        } else {
-            box_f32(result)
-        },
-        flags,
-    )
+    floating::fma_s(-rs1, rs2, rs3, rm)
 }
 
 /// -(rs1 * rs2 + rs3)
 pub fn fp_fnmadd_s(rs1: f32, rs2: f32, rs3: f32, rm: u8) -> (u64, u8) {
-    if rs1.is_nan() || rs2.is_nan() || rs3.is_nan() {
-        return (canon_nan_s(), 0);
-    }
-    let exact = -(((rs1 as f64) * (rs2 as f64)) + (rs3 as f64));
-    if exact.is_nan() {
-        return (canon_nan_s(), NV);
-    }
-    let result = f64_to_f32_with_rm(exact, rm);
-    let flags = fp_flags_from_exact_s(exact, result);
-    (
-        if result.is_nan() {
-            canon_nan_s()
-        } else {
-            box_f32(result)
-        },
-        flags,
-    )
+    floating::fma_s(-rs1, rs2, -rs3, rm)
 }
 
-// --- Fused multiply-add (D extension), hardware precision (RNE only) ---
+// --- Double-precision fused multiply-add ---
 
-pub fn fp_fmadd_d(rs1: f64, rs2: f64, rs3: f64, _rm: u8) -> (u64, u8) {
-    let result = rs1.mul_add(rs2, rs3);
-    let mut flags = 0u8;
-    if result.is_nan() && !rs1.is_nan() && !rs2.is_nan() && !rs3.is_nan() {
-        flags |= NV;
-    } else if result.is_infinite() && rs1.is_finite() && rs2.is_finite() && rs3.is_finite() {
-        flags |= OF | NX;
-    } else if result.is_subnormal() {
-        flags |= UF | NX;
-    }
-    let bits = if result.is_nan() {
-        canon_nan_d()
-    } else {
-        box_f64(result)
-    };
-    (bits, flags)
+pub fn fp_fmadd_d(rs1: f64, rs2: f64, rs3: f64, rm: u8) -> (u64, u8) {
+    floating::fma_d(rs1, rs2, rs3, rm)
 }
 
-pub fn fp_fmsub_d(rs1: f64, rs2: f64, rs3: f64, _rm: u8) -> (u64, u8) {
-    let result = rs1.mul_add(rs2, -rs3);
-    let mut flags = 0u8;
-    if result.is_nan() && !rs1.is_nan() && !rs2.is_nan() && !rs3.is_nan() {
-        flags |= NV;
-    } else if result.is_infinite() && rs1.is_finite() && rs2.is_finite() && rs3.is_finite() {
-        flags |= OF | NX;
-    } else if result.is_subnormal() {
-        flags |= UF | NX;
-    }
-    let bits = if result.is_nan() {
-        canon_nan_d()
-    } else {
-        box_f64(result)
-    };
-    (bits, flags)
+pub fn fp_fmsub_d(rs1: f64, rs2: f64, rs3: f64, rm: u8) -> (u64, u8) {
+    floating::fma_d(rs1, rs2, -rs3, rm)
 }
 
 /// -(rs1 * rs2) + rs3
-pub fn fp_fnmsub_d(rs1: f64, rs2: f64, rs3: f64, _rm: u8) -> (u64, u8) {
-    let result = (-rs1).mul_add(rs2, rs3);
-    let mut flags = 0u8;
-    if result.is_nan() && !rs1.is_nan() && !rs2.is_nan() && !rs3.is_nan() {
-        flags |= NV;
-    } else if result.is_infinite() && rs1.is_finite() && rs2.is_finite() && rs3.is_finite() {
-        flags |= OF | NX;
-    } else if result.is_subnormal() {
-        flags |= UF | NX;
-    }
-    let bits = if result.is_nan() {
-        canon_nan_d()
-    } else {
-        box_f64(result)
-    };
-    (bits, flags)
+pub fn fp_fnmsub_d(rs1: f64, rs2: f64, rs3: f64, rm: u8) -> (u64, u8) {
+    floating::fma_d(-rs1, rs2, rs3, rm)
 }
 
 /// -(rs1 * rs2 + rs3)
-pub fn fp_fnmadd_d(rs1: f64, rs2: f64, rs3: f64, _rm: u8) -> (u64, u8) {
-    let result = -(rs1.mul_add(rs2, rs3));
-    let mut flags = 0u8;
-    if result.is_nan() && !rs1.is_nan() && !rs2.is_nan() && !rs3.is_nan() {
-        flags |= NV;
-    } else if result.is_infinite() && rs1.is_finite() && rs2.is_finite() && rs3.is_finite() {
-        flags |= OF | NX;
-    } else if result.is_subnormal() {
-        flags |= UF | NX;
-    }
-    let bits = if result.is_nan() {
-        canon_nan_d()
-    } else {
-        box_f64(result)
-    };
-    (bits, flags)
+pub fn fp_fnmadd_d(rs1: f64, rs2: f64, rs3: f64, rm: u8) -> (u64, u8) {
+    floating::fma_d(-rs1, rs2, -rs3, rm)
 }

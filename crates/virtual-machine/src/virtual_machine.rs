@@ -43,19 +43,36 @@ pub enum FunctionalStepOutcome {
     Halted { code: i64, event: RetireEvent },
 }
 
-/// A machine checkpoint: CPU pipeline, MMIO devices, and the RAM image. The session
-/// delta-compresses bulk RAM and framebuffer data via `without_bulk`/`with_bulk`.
+/// A machine checkpoint with shared copy-on-write RAM pages. The session stores
+/// framebuffer deltas separately.
 #[derive(Clone)]
 pub struct VmSnapshot {
     cpu: Cpu,
     devices: DeviceState,
-    ram: Vec<u8>,
+    ram: crate::memory::RamSnapshot,
 }
 
 impl VmSnapshot {
-    /// The architectural RAM image at capture time.
+    pub fn without_framebuffer(&self) -> Self {
+        Self {
+            cpu: self.cpu.clone(),
+            devices: self.devices.without_fb(),
+            ram: self.ram.clone(),
+        }
+    }
+
+    pub fn with_framebuffer(&self, fb: &[u8]) -> Self {
+        let mut devices = self.devices.clone();
+        devices.load_fb_image(fb);
+        Self {
+            cpu: self.cpu.clone(),
+            devices,
+            ram: self.ram.clone(),
+        }
+    }
+    /// The architectural RAM image, materialized on demand for contiguous access.
     pub fn ram(&self) -> &[u8] {
-        &self.ram
+        self.ram.bytes()
     }
 
     /// Framebuffer pixel planes at capture time (bulk, delta-compressed by the session).
@@ -68,7 +85,7 @@ impl VmSnapshot {
         Self {
             cpu: self.cpu.clone(),
             devices: self.devices.without_fb(),
-            ram: Vec::new(),
+            ram: crate::memory::RamSnapshot::default(),
         }
     }
 
@@ -80,7 +97,7 @@ impl VmSnapshot {
         Self {
             cpu: self.cpu.clone(),
             devices,
-            ram,
+            ram: crate::memory::RamSnapshot::from_bytes(&ram),
         }
     }
 }
@@ -186,15 +203,24 @@ struct LoadedElf {
 fn load_elf(bytes: &[u8]) -> Result<LoadedElf, VmError> {
     let elf = ParsedElf::parse(bytes)?;
 
-    let rom_image = crate::rom::generate_rom_image();
-    let mut bus = SystemBus::new(rom_image);
-
     let image_base = elf
         .load_segments
         .iter()
         .map(|segment| segment.vaddr)
         .min()
         .unwrap_or(RAM_BASE);
+
+    for segment in &elf.load_segments {
+        let offset = segment.vaddr - image_base;
+        if offset
+            .checked_add(segment.mem_size)
+            .is_none_or(|end| end > RAM_SIZE_DEFAULT as u64)
+        {
+            return Err(VmError::Other("ELF load segment exceeds VM RAM".to_owned()));
+        }
+    }
+    let rom_image = crate::rom::generate_rom_image();
+    let mut bus = SystemBus::new(rom_image);
 
     let mut highest_mapped = RAM_BASE;
     for segment in &elf.load_segments {
@@ -441,7 +467,7 @@ impl VirtualMachine {
         VmSnapshot {
             cpu: self.cpu.clone(),
             devices: self.bus.device_state(),
-            ram: self.bus.ram_image(),
+            ram: self.bus.ram_snapshot(),
         }
     }
 
@@ -450,7 +476,7 @@ impl VirtualMachine {
     pub fn restore(&mut self, snap: &VmSnapshot) {
         self.cpu = snap.cpu.clone();
         self.bus.restore_device_state(&snap.devices);
-        self.bus.load_ram_image(&snap.ram);
+        self.bus.load_ram_snapshot(&snap.ram);
     }
 
     pub fn push_uart_rx(&mut self, byte: u8) {
@@ -627,6 +653,34 @@ mod tests {
         let bytes = vm.peek_bytes_virtual(RAM_BASE + 0xFFC, 8);
         assert_eq!(bytes[..4], [0xB0, 0xB1, 0xB2, 0xB3]);
         assert_eq!(bytes.len(), 8);
+    }
+
+    #[test]
+    fn malformed_elf_ranges_return_errors_without_panicking() {
+        let assembled = asm_to_binary::Assembler::assemble(&asm_to_binary::parse_asm_source(
+            None,
+            ".globl _start\n_start:\nnop\n",
+        ))
+        .expect("assemble");
+        let valid = assembled.to_elf(ELF_LOAD_BASE);
+        let phoff = u64::from_le_bytes(valid[32..40].try_into().expect("offset")) as usize;
+        for (offset, value) in [
+            (24, 0),
+            (phoff + 16, u64::MAX),
+            (phoff + 40, u64::MAX),
+            (phoff + 40, RAM_SIZE_DEFAULT as u64 + 1),
+            (phoff + 8, u64::MAX),
+        ] {
+            let mut malformed = valid.clone();
+            malformed[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+            assert!(
+                VirtualMachine::from_elf(&malformed).is_err(),
+                "offset {offset}, value {value}"
+            );
+        }
+        let mut wrong_machine = valid;
+        wrong_machine[18..20].copy_from_slice(&62u16.to_le_bytes());
+        assert!(VirtualMachine::from_elf(&wrong_machine).is_err());
     }
 
     fn vm_with_ram_byte(addr: u64, val: u8) -> VirtualMachine {

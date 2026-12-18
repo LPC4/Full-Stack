@@ -27,6 +27,14 @@ CSR behavior, trap handling, the MMU, and the emulated devices.
   (key-event FIFO)
 - **Bus:** Memory-mapped I/O with address decoding
 
+Cache capacity must be an exact multiple of block size times associativity. Both the block
+size in bytes and the number of sets must be powers of two. `Cache::try_new` rejects zero
+associativity, arithmetic overflow and invalid geometry.
+
+RAM snapshots share unchanged 4 KiB pages. Capture includes dirty cache lines, with the
+nearest cache taking precedence. Restoring a snapshot invalidates cached lines so subsequent
+reads observe the restored memory.
+
 ### 1.2 Execution Model
 - **Privilege Modes:** Machine (M), Supervisor (S), and User (U) modes, with real
   privilege switching. The ROM boots in M-mode, delegates traps, and `mret`s into

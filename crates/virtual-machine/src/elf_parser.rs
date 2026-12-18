@@ -41,6 +41,16 @@ impl ParsedElf {
         if bytes[5] != ELFDATA2LSB {
             return Err(VmError::Other("ELF image is not little-endian".to_owned()));
         }
+        if bytes[6] != 1
+            || read_u32(bytes, 20)? != 1
+            || read_u16(bytes, 16)? != 2
+            || read_u16(bytes, 18)? != 243
+            || read_u16(bytes, 52)? != 64
+        {
+            return Err(VmError::Other(
+                "unsupported ELF version, machine, type, or header size".to_owned(),
+            ));
+        }
 
         let entry_point = read_u64(bytes, 24)?;
         let phoff = read_u64(bytes, 32)?;
@@ -58,7 +68,9 @@ impl ParsedElf {
             let base = phoff
                 .checked_add(i * phentsize)
                 .ok_or_else(|| VmError::Other("ELF program header overflow".to_owned()))?;
-            let ph = base as usize;
+            let ph = usize::try_from(base).map_err(|_| {
+                VmError::Other("ELF program header outside host address space".to_owned())
+            })?;
             let end = ph
                 .checked_add(phentsize as usize)
                 .ok_or_else(|| VmError::Other("ELF program header slice overflow".to_owned()))?;
@@ -71,17 +83,36 @@ impl ParsedElf {
                 continue;
             }
 
-            load_segments.push(ElfLoadSegment {
+            let segment = ElfLoadSegment {
                 offset: read_u64(header, 8)?,
                 vaddr: read_u64(header, 16)?,
                 file_size: read_u64(header, 32)?,
                 mem_size: read_u64(header, 40)?,
-            });
+            };
+            if segment.file_size > segment.mem_size
+                || segment.vaddr.checked_add(segment.mem_size).is_none()
+                || segment
+                    .offset
+                    .checked_add(segment.file_size)
+                    .is_none_or(|end| end > bytes.len() as u64)
+            {
+                return Err(VmError::Other("invalid ELF load segment range".to_owned()));
+            }
+            load_segments.push(segment);
         }
 
         if load_segments.is_empty() {
             return Err(VmError::Other(
                 "ELF contains no PT_LOAD segments".to_owned(),
+            ));
+        }
+        if entry_point & 3 != 0
+            || !load_segments.iter().any(|segment| {
+                entry_point >= segment.vaddr && entry_point - segment.vaddr < segment.mem_size
+            })
+        {
+            return Err(VmError::Other(
+                "ELF entry is misaligned or outside load segments".to_owned(),
             ));
         }
 

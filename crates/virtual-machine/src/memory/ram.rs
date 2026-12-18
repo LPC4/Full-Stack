@@ -1,11 +1,12 @@
 //! Main memory (DRAM). Occupies the top half of the address space
 //! (`0x8000_0000` .. `0xFFFF_FFFF`) by default.
 
+use super::snapshot::{PAGE_SIZE, RamSnapshot};
 use crate::error::VmError;
 use crate::memory::{MemoryAccess, PeekByteRaw, RamImage};
 
 pub struct Ram {
-    data: Vec<u8>,
+    data: RamSnapshot,
     base: u64,
     size: u64,
 }
@@ -14,7 +15,7 @@ impl Ram {
     /// Create RAM of `size_bytes` starting at `base`.
     pub fn new(base: u64, size_bytes: usize) -> Self {
         Self {
-            data: vec![0u8; size_bytes],
+            data: RamSnapshot::zeroed(size_bytes),
             base,
             size: size_bytes as u64,
         }
@@ -39,22 +40,31 @@ impl Ram {
 
     /// Peek at a byte without mutation (for debugging).
     pub fn peek_byte(&self, addr: u64) -> Option<u8> {
-        self.index(addr).map(|idx| self.data[idx])
+        self.index(addr)
+            .map(|idx| self.data.pages[idx / PAGE_SIZE][idx % PAGE_SIZE])
     }
 }
 
 impl RamImage for Ram {
     fn ram_len(&self) -> usize {
-        self.data.len()
+        self.size as usize
     }
     fn ram_base(&self) -> u64 {
         self.base
     }
     fn write_image_into(&self, buf: &mut [u8]) {
-        buf.copy_from_slice(&self.data);
+        self.data.copy_into(buf);
     }
     fn load_image(&mut self, bytes: &[u8]) {
-        self.data.copy_from_slice(bytes);
+        assert_eq!(bytes.len(), self.size as usize);
+        self.data = RamSnapshot::from_bytes(bytes);
+    }
+    fn snapshot_ram(&self) -> RamSnapshot {
+        self.data.clone()
+    }
+    fn load_snapshot(&mut self, snapshot: &RamSnapshot) {
+        assert_eq!(snapshot.len(), self.size as usize);
+        self.data = snapshot.clone();
     }
 }
 
@@ -67,7 +77,7 @@ impl PeekByteRaw for Ram {
 impl MemoryAccess for Ram {
     fn read_byte(&mut self, addr: u64) -> Result<u8, VmError> {
         match self.index(addr) {
-            Some(idx) => Ok(self.data[idx]),
+            Some(idx) => Ok(self.data.pages[idx / PAGE_SIZE][idx % PAGE_SIZE]),
             None => Err(VmError::BusError(addr)),
         }
     }
@@ -95,7 +105,7 @@ impl MemoryAccess for Ram {
     fn write_byte(&mut self, addr: u64, data: u8) -> Result<(), VmError> {
         match self.index(addr) {
             Some(idx) => {
-                self.data[idx] = data;
+                self.data.write(idx, &[data]);
                 Ok(())
             }
             None => Err(VmError::BusError(addr)),

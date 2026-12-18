@@ -1,6 +1,7 @@
-//! Time-travel history: periodic architectural snapshots with delta-compressed
-//! RAM (sparse keyframes + per-frame page deltas). See the module README/SPEC.
+//! Time-travel history: architectural snapshots share RAM pages until written;
+//! framebuffer history uses sparse deltas.
 
+use std::collections::VecDeque;
 use virtual_machine::VmSnapshot;
 
 const PAGE: usize = 4096;
@@ -117,12 +118,11 @@ impl RamLog {
 const MAX_INTERVAL_GROWTH: u64 = 64;
 
 /// A ring of captured architectural snapshots for scrubbing through execution;
-/// RAM and framebuffer planes each in a delta-compressed `RamLog`.
+/// RAM shares copy-on-write pages; framebuffer planes use a delta-compressed `RamLog`.
 pub struct TimeMachine {
-    ram: RamLog,
     fb: RamLog,
-    lights: Vec<VmSnapshot>,
-    retired: Vec<u64>,
+    lights: VecDeque<VmSnapshot>,
+    retired: VecDeque<u64>,
     last_retired: Option<u64>,
     interval: u64,
     base_interval: u64,
@@ -136,10 +136,9 @@ pub struct TimeMachine {
 impl TimeMachine {
     pub fn new(interval: u64, keyframe_stride: usize, max_frames: usize) -> Self {
         Self {
-            ram: RamLog::new(keyframe_stride),
             fb: RamLog::new(keyframe_stride),
-            lights: Vec::new(),
-            retired: Vec::new(),
+            lights: VecDeque::new(),
+            retired: VecDeque::new(),
             last_retired: None,
             interval: interval.max(1),
             base_interval: interval.max(1),
@@ -162,7 +161,6 @@ impl TimeMachine {
     }
 
     pub fn clear(&mut self) {
-        self.ram.clear();
         self.fb.clear();
         self.lights.clear();
         self.retired.clear();
@@ -203,24 +201,21 @@ impl TimeMachine {
         self.pending_truncate = Some(i);
     }
 
-    /// Store `snap` (its RAM and framebuffer delta-compressed) as the newest frame.
+    /// Store shared RAM pages and framebuffer deltas as the newest frame.
     pub fn capture(&mut self, snap: &VmSnapshot, retired: u64) {
         if let Some(i) = self.pending_truncate.take() {
-            self.ram.truncate_after(i);
             self.fb.truncate_after(i);
             self.lights.truncate(i + 1);
             self.retired.truncate(i + 1);
         }
-        self.ram.push(snap.ram());
         self.fb.push(&snap.fb_image());
-        self.lights.push(snap.without_bulk());
-        self.retired.push(retired);
+        self.lights.push_back(snap.without_framebuffer());
+        self.retired.push_back(retired);
         self.last_retired = Some(retired);
         while self.lights.len() > self.max_frames {
-            self.ram.evict_front();
             self.fb.evict_front();
-            self.lights.remove(0);
-            self.retired.remove(0);
+            self.lights.pop_front().expect("nonempty timeline");
+            self.retired.pop_front().expect("nonempty timeline");
             self.grow_interval_on_eviction();
         }
     }
@@ -237,9 +232,8 @@ impl TimeMachine {
 
     /// Rebuild a restorable snapshot for frame `i`, or None if out of range.
     pub fn snapshot_at(&self, i: usize) -> Option<VmSnapshot> {
-        let ram = self.ram.reconstruct(i)?;
         let fb = self.fb.reconstruct(i)?;
-        Some(self.lights.get(i)?.with_bulk(ram, &fb))
+        Some(self.lights.get(i)?.with_framebuffer(&fb))
     }
 }
 
@@ -284,6 +278,32 @@ mod tests {
             v[i] = b;
         }
         v
+    }
+
+    #[test]
+    fn shared_ram_history_survives_eviction_and_divergent_execution() {
+        let assembled = asm_to_binary::Assembler::assemble(&asm_to_binary::parse_asm_source(
+            None,
+            ".globl _start\n_start:\nnop\n",
+        ))
+        .expect("fixture");
+        let mut vm = virtual_machine::VirtualMachine::new(&assembled);
+        let address = virtual_machine::bus::RAM_BASE + 4096;
+        let mut timeline = TimeMachine::new(1, 2, 2);
+        for value in 1..=3u8 {
+            vm.write_ram(address, &[value]).expect("write");
+            timeline.capture(&vm.snapshot(), u64::from(value));
+        }
+        assert_eq!(timeline.len(), 2);
+        vm.restore(&timeline.snapshot_at(0).expect("oldest"));
+        assert_eq!(vm.peek_bytes_raw(address, 1), [2]);
+        timeline.rewind_to(0);
+        vm.write_ram(address, &[9]).expect("divergent write");
+        timeline.capture(&vm.snapshot(), 4);
+        vm.restore(&timeline.snapshot_at(1).expect("new branch"));
+        assert_eq!(vm.peek_bytes_raw(address, 1), [9]);
+        vm.restore(&timeline.snapshot_at(0).expect("retained branch point"));
+        assert_eq!(vm.peek_bytes_raw(address, 1), [2]);
     }
 
     #[test]

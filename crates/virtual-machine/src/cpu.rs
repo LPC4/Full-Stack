@@ -2,6 +2,7 @@ pub mod alu;
 pub mod architectural;
 pub mod csr;
 pub mod decoder;
+mod floating;
 pub mod functional;
 pub mod hazard_unit;
 mod interrupts;

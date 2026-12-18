@@ -3,7 +3,7 @@
 //! Multi-byte accesses count one stat per unique cache block, not one per byte.
 
 use crate::error::VmError;
-use crate::memory::{MemoryAccess, PeekByteRaw, RamImage};
+use crate::memory::{MemoryAccess, PeekByteRaw, RamImage, RamSnapshot};
 
 pub struct CacheParams {
     pub size: usize,
@@ -33,6 +33,7 @@ pub struct Cache<Next: MemoryAccess> {
     block_bits: u32,
     set_bits: u32,
     access_tick: u64,
+    fill_buffer: Vec<u8>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -45,6 +46,24 @@ pub struct CacheStats {
 
 impl<Next: MemoryAccess> Cache<Next> {
     pub fn new(params: CacheParams, next: Next) -> Self {
+        Self::try_new(params, next).expect("valid cache geometry")
+    }
+
+    pub fn try_new(params: CacheParams, next: Next) -> Result<Self, VmError> {
+        let stride = params
+            .block_size
+            .checked_mul(params.associativity)
+            .filter(|stride| *stride != 0)
+            .ok_or_else(|| VmError::Other("cache geometry is zero or overflows".to_owned()))?;
+        let sets = params.size / stride;
+        if !params.block_size.is_power_of_two()
+            || !sets.is_power_of_two()
+            || !params.size.is_multiple_of(stride)
+        {
+            return Err(VmError::Other(
+                "cache block size and set count must be powers of two".to_owned(),
+            ));
+        }
         let block_bits = params.block_size.ilog2();
         let sets = params.size / (params.block_size * params.associativity);
         let set_bits = sets.ilog2();
@@ -63,7 +82,8 @@ impl<Next: MemoryAccess> Cache<Next> {
             })
             .collect();
 
-        Self {
+        let fill_buffer = vec![0; params.block_size];
+        Ok(Self {
             params,
             sets: sets_vec,
             next,
@@ -71,7 +91,8 @@ impl<Next: MemoryAccess> Cache<Next> {
             block_bits,
             set_bits,
             access_tick: 0,
-        }
+            fill_buffer,
+        })
     }
 
     pub fn stats(&self) -> &CacheStats {
@@ -159,12 +180,9 @@ impl<Next: MemoryAccess> Cache<Next> {
             line.valid && line.dirty
         };
         if need_evict {
-            let (victim_tag, victim_data) = {
-                let line = &self.sets[set_idx].ways[victim_idx];
-                (line.tag, line.data.clone())
-            };
-            let base_old = self.line_base_address(victim_tag, index);
-            for (i, &byte) in victim_data.iter().enumerate() {
+            let tag = self.sets[set_idx].ways[victim_idx].tag;
+            let base_old = self.line_base_address(tag, index);
+            for (i, &byte) in self.sets[set_idx].ways[victim_idx].data.iter().enumerate() {
                 self.next.write_byte(base_old + i as u64, byte)?;
             }
         }
@@ -172,9 +190,8 @@ impl<Next: MemoryAccess> Cache<Next> {
         // Fetch new block from the next level
         let block_mask = !(self.params.block_size as u64 - 1);
         let fetch_base = addr & block_mask;
-        let mut new_data = vec![0u8; self.params.block_size];
-        for i in 0..self.params.block_size {
-            new_data[i] = self.next.read_byte(fetch_base + i as u64)?;
+        for (i, byte) in self.fill_buffer.iter_mut().enumerate() {
+            *byte = self.next.read_byte(fetch_base + i as u64)?;
         }
 
         // Install and assign LRU age
@@ -184,7 +201,7 @@ impl<Next: MemoryAccess> Cache<Next> {
             line.valid = true;
             line.dirty = false;
             line.tag = tag;
-            line.data = new_data;
+            std::mem::swap(&mut line.data, &mut self.fill_buffer);
             line.lru_age = self.access_tick;
         }
 
@@ -196,7 +213,7 @@ impl<Next: MemoryAccess> Cache<Next> {
     fn read_n(&mut self, addr: u64, n: usize) -> Result<u64, VmError> {
         // A power-of-two access aligned to its size never crosses a block, so the
         // aligned 2/4/8-byte case resolves the line once and reads the slice.
-        if n > 1 && addr & (n as u64 - 1) == 0 {
+        if n > 1 && n <= self.params.block_size && addr & (n as u64 - 1) == 0 {
             let (set_idx, way_idx, miss) = self.resolve_line(addr)?;
             if miss {
                 self.stats.read_misses += 1;
@@ -247,7 +264,7 @@ impl<Next: MemoryAccess> Cache<Next> {
 
         // Aligned 2/4/8-byte writes stay inside one line: resolve once and, when
         // write-through, issue one sized store instead of a write_byte per byte.
-        if n > 1 && addr & (n as u64 - 1) == 0 {
+        if n > 1 && n <= self.params.block_size && addr & (n as u64 - 1) == 0 {
             let (set_idx, way_idx, miss) = self.resolve_line(addr)?;
             if miss {
                 self.stats.write_misses += 1;
@@ -388,6 +405,29 @@ impl<Next: MemoryAccess + PeekByteRaw> PeekByteRaw for Cache<Next> {
 }
 
 impl<Next: MemoryAccess + RamImage> RamImage for Cache<Next> {
+    fn snapshot_ram(&self) -> RamSnapshot {
+        let mut snapshot = self.next.snapshot_ram();
+        let base = self.next.ram_base();
+        for (set_idx, set) in self.sets.iter().enumerate() {
+            for line in &set.ways {
+                if line.valid && line.dirty {
+                    let address = self.line_base_address(line.tag, set_idx as u64);
+                    if address >= base {
+                        let offset = (address - base) as usize;
+                        if offset <= self.ram_len() && line.data.len() <= self.ram_len() - offset {
+                            snapshot.write(offset, &line.data);
+                        }
+                    }
+                }
+            }
+        }
+        snapshot
+    }
+
+    fn load_snapshot(&mut self, snapshot: &RamSnapshot) {
+        self.next.load_snapshot(snapshot);
+        self.invalidate_lines();
+    }
     fn ram_len(&self) -> usize {
         self.next.ram_len()
     }
@@ -413,6 +453,12 @@ impl<Next: MemoryAccess + RamImage> RamImage for Cache<Next> {
     }
     fn load_image(&mut self, bytes: &[u8]) {
         self.next.load_image(bytes);
+        self.invalidate_lines();
+    }
+}
+
+impl<Next: MemoryAccess> Cache<Next> {
+    fn invalidate_lines(&mut self) {
         for set in &mut self.sets {
             for line in &mut set.ways {
                 line.valid = false;
@@ -473,6 +519,45 @@ mod tests {
     }
 
     // The aligned fast path must produce the same bytes as a byte-by-byte access.
+    #[test]
+    fn configurable_geometry_is_validated_and_small_blocks_span_accesses() {
+        for (size, block_size, associativity) in
+            [(64, 0, 1), (64, 24, 1), (64, 8, 0), (48, 8, 1), (65, 8, 1)]
+        {
+            assert!(
+                Cache::try_new(
+                    CacheParams {
+                        size,
+                        block_size,
+                        associativity,
+                        write_back: true,
+                        read_only: false
+                    },
+                    crate::memory::ram::Ram::new(0, 128)
+                )
+                .is_err()
+            );
+        }
+        let mut cache = Cache::try_new(
+            CacheParams {
+                size: 64,
+                block_size: 2,
+                associativity: 1,
+                write_back: true,
+                read_only: false,
+            },
+            crate::memory::ram::Ram::new(0, 128),
+        )
+        .expect("small blocks");
+        cache
+            .write_doubleword(0, 0x1234_5678_9abc_def0)
+            .expect("write spans blocks");
+        assert_eq!(
+            cache.read_doubleword(0).expect("read spans blocks"),
+            0x1234_5678_9abc_def0
+        );
+    }
+
     #[test]
     fn aligned_fast_path_roundtrip() {
         let mut c = make_cache();
