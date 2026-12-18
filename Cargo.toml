@@ -6,6 +6,7 @@ members = [
     "crates/asm-to-binary",
     "crates/virtual-machine",
     "crates/hll-to-ir",
+    "crates/hll-ir",
     "crates/ir-to-asm",
     "guide/generator",
     "guide/wasm",
@@ -82,6 +83,8 @@ opt-level = 2
 # `cargo test` runs ~10x slower than `--release`. The root crate is left at the
 # default so app debugging stays usable.
 [profile.dev.package.virtual_machine]
+opt-level = 3
+[profile.dev.package.hll_ir]
 opt-level = 3
 [profile.dev.package.hll_to_ir]
 opt-level = 3

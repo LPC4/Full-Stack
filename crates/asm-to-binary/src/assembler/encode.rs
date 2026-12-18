@@ -267,7 +267,12 @@ pub fn encode(tokens: &[AsmToken], layout: &Layout) -> Result<AssembledOutput, A
     // Flatten sections, assign absolute addresses to symbols.
     for kind in &layout.section_order {
         let base = section_bases.get(kind).copied().unwrap_or(0);
-        if let Some(sec) = sections.remove(kind) {
+        if let Some(mut sec) = sections.remove(kind) {
+            sec.alignment = layout.section_alignments.get(kind).copied().unwrap_or(1);
+            sec.bytes.resize(
+                layout.section_sizes.get(kind).copied().unwrap_or(0) as usize,
+                0,
+            );
             for (name, sec_offset) in &sec.symbols {
                 out.symbol_table.insert(name.clone(), base + sec_offset);
             }

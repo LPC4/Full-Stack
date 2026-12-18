@@ -5,7 +5,7 @@
 //! `aq` (acquire) and `rl` (release) ordering bits can be independently set.
 
 use super::super::traits::Instruction;
-use crate::encode_decode::Reg;
+use crate::Reg;
 use crate::utils::reg_name;
 
 /// Ordering annotation appended to an AMO mnemonic string.

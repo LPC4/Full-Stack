@@ -1,4 +1,4 @@
-use hll_to_ir::{IrGlobalString, IrTypeAlias};
+use hll_ir::{IrGlobalString, IrTypeAlias};
 
 pub struct DataSection {
     rodata: Vec<String>,

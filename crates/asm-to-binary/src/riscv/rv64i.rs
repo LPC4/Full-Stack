@@ -5,7 +5,7 @@
 //! invoke them to generate the RV64I instruction set and add the few special
 //! cases that need custom encoding.
 
-use crate::encode_decode::Reg;
+use crate::Reg;
 use crate::traits::Instruction;
 use crate::utils::reg_name;
 use std::fmt::Debug;

@@ -1,4 +1,4 @@
-use asm_to_binary::encode_decode::Reg;
+use asm_to_binary::Reg;
 use riscv_model::IntReg;
 
 pub(crate) mod assembly_emitter;

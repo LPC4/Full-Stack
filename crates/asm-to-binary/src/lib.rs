@@ -26,7 +26,6 @@
 mod macros;
 
 pub mod assembler;
-pub mod encode_decode;
 pub mod object_linker;
 pub mod pseudo;
 pub mod real;
@@ -34,6 +33,8 @@ pub mod riscv;
 pub mod rv_instruction;
 pub mod traits;
 pub(crate) mod utils;
+
+pub type Reg = u8;
 
 pub use assembler::link_layout::LinkLayout;
 pub use assembler::output::{

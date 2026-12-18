@@ -497,9 +497,10 @@ Stable structural invariant codes are:
 | `IR014` | Illegal entry-block predecessor |
 | `IR015` | Missing non-void return value |
 | `IR016` | Value returned from a void function |
+| `IR017` | Register operand has no parameter or instruction definition |
 
-The RV64 backend invokes structural verification before lowering in debug and test builds. Type
-layout validation remains unconditional. Final structured instruction selection is checked against
+The RV64 backend invokes structural and definition-existence verification before all lowering. Type
+layout validation remains unconditional. Globals use their type alignment rather than their size. Final structured instruction selection is checked against
 the configured ISA profile. Instruction typing, def-use, phi-edge, dominance, call, and authored
 inline-assembly legality checks are added by later verifier layers.
 

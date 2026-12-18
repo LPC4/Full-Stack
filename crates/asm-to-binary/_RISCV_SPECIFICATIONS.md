@@ -28,6 +28,9 @@ The dependency-light `riscv-model` crate owns register numbers, canonical ABI na
 aliases, and PC-relative immediate splitting. Consumers depend on that crate directly; the
 assembler does not re-export or define a separate register vocabulary.
 
+The assembler's raw register operand alias is `asm_to_binary::Reg` (`u8`), defined at the
+crate root. The former `encode_decode` module is removed.
+
 The same crate owns one descriptor for each of the 160 canonical instructions in the supported
 RV64IMAFD, Zicsr, Zifencei, and privileged subset. Real-instruction constructors delegate mask,
 match, field packing, operand validation, extension metadata, and canonical identity to those
@@ -611,7 +614,8 @@ directives behave as in GAS; several common aliases are accepted for the same op
 | `.bss` | Switch to the BSS (zero-initialized) section |
 | `.rodata` | Switch to the read-only data section |
 | `.section name` | Switch to a named section |
-| `.align n` / `.balign n` | Align to an `n`-byte boundary |
+| `.align n` | Align to a `2^n`-byte boundary |
+| `.balign n` | Align to an `n`-byte boundary. Use a power of two or 0 for no padding. |
 | `.byte v` | Emit an 8-bit value |
 | `.half v` / `.short v` | Emit a 16-bit value |
 | `.word v` / `.long v` | Emit a 32-bit value |

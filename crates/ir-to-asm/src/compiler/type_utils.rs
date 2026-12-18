@@ -1,4 +1,4 @@
-use hll_to_ir::{IrType, type_layout};
+use hll_ir::{IrType, type_layout};
 use std::collections::{HashMap, HashSet};
 
 pub fn resolve_ir_type(ty: &IrType, type_aliases: &HashMap<String, IrType>) -> IrType {

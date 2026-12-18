@@ -5,7 +5,7 @@
 //! methods; they are also available through `PseudoInstruction` in `pseudo.rs`
 //! for the top-level assembler.
 
-use crate::encode_decode::Reg;
+use crate::Reg;
 use crate::traits::Instruction;
 use crate::utils::reg_name;
 

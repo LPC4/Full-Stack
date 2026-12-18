@@ -11,7 +11,7 @@ use super::riscv::rv64i::{
     Addi, Addiw, Auipc, Beq, Bge, Bgeu, Blt, Bltu, Bne, Jal, Jalr, Lui, Or, Slli, Slt, Sltiu, Sltu,
     Srli, Sub, Subw, Xori,
 };
-use crate::encode_decode::Reg;
+use crate::Reg;
 use crate::riscv::rv64fd;
 use crate::utils::reg_name;
 

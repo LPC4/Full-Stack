@@ -14,6 +14,7 @@ and golden representation, specified in `_IR_SPECIFICATIONS.md`, not a reparsed 
 
 ```
 IrProgram
+  -> Verification         check layouts, control flow and register definitions
   -> Register allocation  hot scalar values -> callee-saved registers
   -> Stack-slot planning  remaining IR values get frame slots (slot coloring shares them)
   -> Frame layout         spill slots, saved registers, locals per function
@@ -25,16 +26,16 @@ IrProgram
 
 ```rust
 use ir_to_asm::CompilerRv64;
-use hll_to_ir::IrProgram;
+use hll_ir::IrProgram;
 use asm_to_binary::RvInstruction;
 
 let mut compiler = CompilerRv64::new();
 
 // Assembly text:
-let asm: String = compiler.compile(&ir_program);
+let asm: String = compiler.compile(&ir_program)?;
 
 // Or text plus the structured token stream for the assembler:
-let (asm, tokens): (String, Vec<RvInstruction>) = compiler.compile_with_tokens(&ir_program);
+let (asm, tokens): (String, Vec<RvInstruction>) = compiler.compile_with_tokens(&ir_program)?;
 ```
 
 `compile_with_tokens` returns the same `RvInstruction` token type that `asm-to-binary`

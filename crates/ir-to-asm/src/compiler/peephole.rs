@@ -1,7 +1,7 @@
 //! Conservative, basic-block-local peephole over the RvInstruction stream: drops
 //! no-op self-moves and folds stack-slot reloads. Rules in the crate README.
 
-use asm_to_binary::encode_decode::Reg;
+use asm_to_binary::Reg;
 use asm_to_binary::real::RealInstruction;
 use asm_to_binary::riscv::rv64i::Addi;
 use asm_to_binary::rv_instruction::RvInstruction;

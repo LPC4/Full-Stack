@@ -259,7 +259,8 @@ impl CompilationPipeline {
                 .then(|| self.current_module_prefix.clone())
                 .flatten(),
             source_file: self.config_source_file(),
-        });
+        })
+        .without_debug_artifacts();
 
         let mut out = compiler
             .compile(source)

@@ -1,8 +1,8 @@
-use crate::ir::block::IrBlock;
-use crate::ir::instruction::IrInstruction;
-use crate::ir::types::IrType;
-use crate::ir::types::{TypeLayoutError, type_layout};
-use crate::ir::values::IrRegister;
+use crate::block::IrBlock;
+use crate::instruction::IrInstruction;
+use crate::types::IrType;
+use crate::types::{TypeLayoutError, type_layout};
+use crate::values::IrRegister;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -328,8 +328,8 @@ impl fmt::Display for IrProgram {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::instruction::IrTerminator;
-    use crate::ir::types::IntWidth;
+    use crate::instruction::IrTerminator;
+    use crate::types::IntWidth;
 
     fn i32_type() -> IrType {
         IrType::Integer(IntWidth::I32)
@@ -408,7 +408,7 @@ mod tests {
             register: IrRegister::Named("value".to_owned()),
         });
         let mut entry = IrBlock::new("entry");
-        entry.set_terminator(IrTerminator::Return(Some(crate::ir::IrValue::Integer(0))));
+        entry.set_terminator(IrTerminator::Return(Some(crate::IrValue::Integer(0))));
         function.push_block(entry);
         program.push_function(function);
 

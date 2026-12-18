@@ -2,7 +2,7 @@
 //! Unresolved labels are preserved as `String` targets for symbol-table patching.
 
 use super::section::SectionKind;
-use crate::encode_decode::Reg;
+use crate::Reg;
 use crate::real::RealInstruction;
 
 /// Which B-type branch opcode to use.

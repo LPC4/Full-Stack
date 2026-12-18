@@ -25,7 +25,7 @@ so library and user code share one IR representation.
 ```rust
 use hll_to_ir::{HllCompiler, CompileConfig, TargetMode, IrProgram};
 
-let config = CompileConfig { mode: TargetMode::Hosted, ..Default::default() };
+let config = CompileConfig { target: TargetMode::Hosted, ..Default::default() };
 let compiler = HllCompiler::new(config);
 let output = compiler.compile(source)?;   // HllOutput { ir, diagnostics, ... }
 let ir: &IrProgram = &output.ir;
@@ -39,8 +39,9 @@ let ir: &IrProgram = &output.ir;
 | `Freestanding` | `_start` | bare-metal, direct UART MMIO, no syscalls |
 | `Kernel` | `_kernel_start` | S-mode kernel bundle, no Linux syscalls |
 
-The IR types (`IrProgram`, `IrFunction`, `IrBlock`, `IrInstruction`, `IrType`, ...) are
-re-exported from the crate root so the back end can consume them directly.
+The [shared IR crate](../hll-ir/) defines the program, instructions and types. Existing callers
+can continue using the front end's re-exports. Use `HllCompiler::new(config).without_debug_artifacts()`
+to skip formatting the token and AST displays when only the IR and diagnostics are needed.
 
 `IrProgram::to_string()` emits the canonical IR 2.0 text used by the IDE, diagnostics, tests,
 goldens, and Guide. The back end consumes the structured program directly and does not parse that
@@ -52,7 +53,7 @@ text. The complete textual contract lives in `../ir-to-asm/_IR_SPECIFICATIONS.md
 src/
   compiler/       lexer-to-IR lowering, semantic analysis, symbol and type tables
   compiler/opt/   IR optimization passes (constant folding, dead-code elimination)
-  ir/             IR data model, layout, and structural verifier
+  ir/             compatibility re-exports of hll_ir
 ```
 
 Lexer, parser, AST, the top-level `HllCompiler`, and the stdlib bundler live alongside

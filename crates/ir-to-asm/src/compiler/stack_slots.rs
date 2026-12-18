@@ -5,8 +5,30 @@
 //! do not overlap). See the crate README.
 
 use super::function_context::FunctionContext;
-use hll_to_ir::{IrFunction, IrInstruction, IrTerminator, IrType, IrValue};
+use hll_ir::{IrFunction, IrInstruction, IrTerminator, IrType, IrValue};
 use std::collections::HashMap;
+
+#[derive(Default)]
+struct VirtualRegisters {
+    ordered: Vec<(hll_ir::IrRegister, IrType)>,
+    indices: HashMap<hll_ir::IrRegister, usize>,
+}
+
+impl VirtualRegisters {
+    fn contains(&self, reg: &hll_ir::IrRegister) -> bool {
+        self.indices.contains_key(reg)
+    }
+
+    fn push(&mut self, entry: (hll_ir::IrRegister, IrType)) {
+        self.indices.insert(entry.0.clone(), self.ordered.len());
+        self.ordered.push(entry);
+    }
+
+    fn get_mut(&mut self, reg: &hll_ir::IrRegister) -> Option<&mut (hll_ir::IrRegister, IrType)> {
+        let index = *self.indices.get(reg)?;
+        self.ordered.get_mut(index)
+    }
+}
 
 /// Reserve stack slots for every virtual register. Alloc dests get dedicated
 /// full-size slots, the rest are slot-colored. Layout: see _IR_SPECIFICATIONS.md.
@@ -28,7 +50,7 @@ pub fn assign_stack_slots(
         }
     }
 
-    let mut vregs = Vec::new();
+    let mut vregs = VirtualRegisters::default();
     for param in &func.params {
         vregs.push((param.register.clone(), param.ty.clone()));
     }
@@ -54,7 +76,7 @@ pub fn assign_stack_slots(
                     ctx.resolve_type(ty),
                     IrType::Array { .. } | IrType::Aggregate(_) | IrType::Slice(_)
                 )
-                && let Some(entry) = vregs.iter_mut().find(|(r, _)| r == reg)
+                && let Some(entry) = vregs.get_mut(reg)
                 && !matches!(
                     ctx.resolve_type(&entry.1),
                     IrType::Array { .. } | IrType::Aggregate(_) | IrType::Slice(_)
@@ -68,19 +90,19 @@ pub fn assign_stack_slots(
     // Physical register allocation claims the hottest scalars first; whatever
     // it leaves behind falls through to slot coloring.
     if regalloc {
-        super::register_allocator::allocate_registers(func, ctx, &vregs, needs_sret);
+        super::register_allocator::allocate_registers(func, ctx, &vregs.ordered, needs_sret);
     }
 
     // Slot coloring gives every remaining register a slot, sharing where live
     // ranges allow.
-    super::slot_coloring::assign_colored_slots(func, ctx, &vregs);
+    super::slot_coloring::assign_colored_slots(func, ctx, &vregs.ordered);
 }
 
 // Record the destination register (and its type) of every value-producing
 // instruction so the coloring pass can size and share its slot.
 fn collect_vregs_from_instruction(
     inst: &IrInstruction,
-    vregs: &mut Vec<(hll_to_ir::IrRegister, IrType)>,
+    vregs: &mut VirtualRegisters,
     function_return_types: &HashMap<String, IrType>,
 ) {
     use IrInstruction::{
@@ -90,34 +112,34 @@ fn collect_vregs_from_instruction(
 
     match inst {
         Alloc { dest, ty, .. } => {
-            if !vregs.iter().any(|(r, _)| r == dest) {
+            if !vregs.contains(dest) {
                 let ptr_ty = IrType::Pointer(Box::new(ty.clone()));
                 vregs.push((dest.clone(), ptr_ty));
             }
         }
         Load { dest, ty, .. } => {
-            if !vregs.iter().any(|(r, _)| r == dest) {
+            if !vregs.contains(dest) {
                 vregs.push((dest.clone(), ty.clone()));
             }
         }
         Math { dest, ty, .. } | Unary { dest, ty, .. } | Cast { dest, ty, .. } => {
-            if !vregs.iter().any(|(r, _)| r == dest) {
+            if !vregs.contains(dest) {
                 vregs.push((dest.clone(), ty.clone()));
             }
         }
         Cmp { dest, .. } => {
-            if !vregs.iter().any(|(r, _)| r == dest) {
-                vregs.push((dest.clone(), IrType::Integer(hll_to_ir::IntWidth::I1)));
+            if !vregs.contains(dest) {
+                vregs.push((dest.clone(), IrType::Integer(hll_ir::IntWidth::I1)));
             }
         }
         Call { dest, function, .. } => {
             if let Some(dest) = dest
-                && !vregs.iter().any(|(r, _)| r == dest)
+                && !vregs.contains(dest)
             {
                 let ret_ty = function_return_types
                     .get(function)
                     .cloned()
-                    .unwrap_or(IrType::Integer(hll_to_ir::IntWidth::I64));
+                    .unwrap_or(IrType::Integer(hll_ir::IntWidth::I64));
                 vregs.push((dest.clone(), ret_ty));
             }
         }
@@ -125,40 +147,40 @@ fn collect_vregs_from_instruction(
             dest, callee_ty, ..
         } => {
             if let Some(dest) = dest
-                && !vregs.iter().any(|(r, _)| r == dest)
+                && !vregs.contains(dest)
             {
                 let ret_ty = match callee_ty {
                     IrType::FunctionPointer { return_type, .. } => *return_type.clone(),
-                    _ => IrType::Integer(hll_to_ir::IntWidth::I64),
+                    _ => IrType::Integer(hll_ir::IntWidth::I64),
                 };
                 vregs.push((dest.clone(), ret_ty));
             }
         }
         Phi { dest, ty, .. } => {
-            if !vregs.iter().any(|(r, _)| r == dest) {
+            if !vregs.contains(dest) {
                 vregs.push((dest.clone(), ty.clone()));
             }
         }
         Offset { dest, ty, .. } | Index { dest, ty, .. } => {
-            if !vregs.iter().any(|(r, _)| r == dest) {
+            if !vregs.contains(dest) {
                 vregs.push((dest.clone(), IrType::Pointer(Box::new(ty.clone()))));
             }
         }
         HeapAlloc { dest, ty, .. } => {
-            if !vregs.iter().any(|(r, _)| r == dest) {
+            if !vregs.contains(dest) {
                 vregs.push((dest.clone(), IrType::Pointer(Box::new(ty.clone()))));
             }
         }
         GlobalRef { dest, .. } => {
-            if !vregs.iter().any(|(r, _)| r == dest) {
+            if !vregs.contains(dest) {
                 vregs.push((
                     dest.clone(),
-                    IrType::Pointer(Box::new(IrType::Integer(hll_to_ir::IntWidth::I8))),
+                    IrType::Pointer(Box::new(IrType::Integer(hll_ir::IntWidth::I8))),
                 ));
             }
         }
         FunctionAddr { dest, .. } => {
-            if !vregs.iter().any(|(r, _)| r == dest) {
+            if !vregs.contains(dest) {
                 vregs.push((
                     dest.clone(),
                     IrType::FunctionPointer {
@@ -173,24 +195,21 @@ fn collect_vregs_from_instruction(
 }
 
 // Record registers a terminator reads so they are guaranteed a slot.
-fn collect_vregs_from_terminator(
-    term: &IrTerminator,
-    vregs: &mut Vec<(hll_to_ir::IrRegister, IrType)>,
-) {
+fn collect_vregs_from_terminator(term: &IrTerminator, vregs: &mut VirtualRegisters) {
     use IrTerminator::{Branch, Return};
     match term {
         Return(Some(val)) => {
             if let IrValue::Register(reg) = val
-                && !vregs.iter().any(|(r, _)| r == reg)
+                && !vregs.contains(reg)
             {
-                vregs.push((reg.clone(), IrType::Integer(hll_to_ir::IntWidth::I64)));
+                vregs.push((reg.clone(), IrType::Integer(hll_ir::IntWidth::I64)));
             }
         }
         Branch { cond, .. } => {
             if let IrValue::Register(reg) = cond
-                && !vregs.iter().any(|(r, _)| r == reg)
+                && !vregs.contains(reg)
             {
-                vregs.push((reg.clone(), IrType::Integer(hll_to_ir::IntWidth::I1)));
+                vregs.push((reg.clone(), IrType::Integer(hll_ir::IntWidth::I1)));
             }
         }
         _ => {}
@@ -201,9 +220,7 @@ fn collect_vregs_from_terminator(
 mod tests {
     use std::collections::HashMap;
 
-    use hll_to_ir::{
-        IntWidth, IrBlock, IrFunction, IrInstruction, IrRegister, IrTerminator, IrType,
-    };
+    use hll_ir::{IntWidth, IrBlock, IrFunction, IrInstruction, IrRegister, IrTerminator, IrType};
 
     use super::assign_stack_slots;
     use crate::compiler::function_context::FunctionContext;

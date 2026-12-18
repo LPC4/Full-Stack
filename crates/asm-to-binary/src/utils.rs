@@ -1,4 +1,4 @@
-use crate::encode_decode::Reg;
+use crate::Reg;
 
 pub(crate) fn reg_name(register: Reg, float: bool) -> String {
     let name = if float {

@@ -532,7 +532,7 @@ impl AssembledOutput {
             push_u64_le(&mut buf, filesz); // sh_size
             push_u32_le(&mut buf, 0); // sh_link
             push_u32_le(&mut buf, 0); // sh_info
-            push_u64_le(&mut buf, 4); // sh_addralign
+            push_u64_le(&mut buf, es.sec.alignment.max(1) as u64); // sh_addralign
             push_u64_le(&mut buf, 0); // sh_entsize
         }
 
@@ -636,7 +636,7 @@ impl AssembledOutput {
                 bytes: sec.bytes.clone(),
                 sh_type,
                 sh_flags,
-                sh_addralign: 4,
+                sh_addralign: sec.alignment.max(1) as u64,
             });
         }
 

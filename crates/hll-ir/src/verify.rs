@@ -1,4 +1,4 @@
-use crate::ir::{IrFunction, IrInstruction, IrProgram, IrRegister, IrTerminator, IrType};
+use crate::{IrFunction, IrInstruction, IrProgram, IrRegister, IrTerminator, IrType};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -22,6 +22,7 @@ pub enum VerifierInvariant {
     EntryBlockPredecessor,
     ReturnValueRequired,
     ReturnValueForbidden,
+    UndefinedValue,
 }
 
 impl VerifierInvariant {
@@ -43,6 +44,7 @@ impl VerifierInvariant {
             Self::EntryBlockPredecessor => "IR014",
             Self::ReturnValueRequired => "IR015",
             Self::ReturnValueForbidden => "IR016",
+            Self::UndefinedValue => "IR017",
         }
     }
 }
@@ -77,7 +79,7 @@ impl VerifierLocation {
         }
     }
 
-    fn block(function: &IrFunction, block: &crate::ir::IrBlock) -> Self {
+    fn block(function: &IrFunction, block: &crate::IrBlock) -> Self {
         Self {
             function: Some(function.name.clone()),
             block: Some(block.label.0.clone()),
@@ -197,7 +199,7 @@ pub fn verify_program(program: &IrProgram) -> Result<(), VerifierErrors> {
         .collect::<HashMap<_, _>>();
     for function in &program.functions {
         let return_is_void = types_valid
-            .then(|| crate::ir::type_resolves_to_void(&function.return_type, &aliases).ok())
+            .then(|| crate::type_resolves_to_void(&function.return_type, &aliases).ok())
             .flatten();
         check_function(function, return_is_void, &mut errors);
     }
@@ -410,11 +412,35 @@ fn check_function(
             errors,
         );
     }
+    for block in &function.blocks {
+        let mut check = |reg: &IrRegister| {
+            if !definitions.contains_key(reg) {
+                errors.push(block_error(
+                    function,
+                    block,
+                    VerifierInvariant::UndefinedValue,
+                    format!("value `{reg}` has no definition"),
+                ));
+            }
+        };
+        for instruction in &block.instructions {
+            instruction.for_each_use(&mut check);
+        }
+        let operand = match &block.terminator {
+            Some(IrTerminator::Return(Some(value)) | IrTerminator::Branch { cond: value, .. }) => {
+                Some(value)
+            }
+            _ => None,
+        };
+        if let Some(crate::IrValue::Register(reg)) = operand {
+            check(reg);
+        }
+    }
 }
 
 fn check_block_definitions(
     function: &IrFunction,
-    block: &crate::ir::IrBlock,
+    block: &crate::IrBlock,
     definitions: &mut HashMap<IrRegister, Definition>,
     errors: &mut ErrorCollector,
 ) {
@@ -457,9 +483,9 @@ fn check_block_definitions(
 
 fn check_terminator(
     function: &IrFunction,
-    block: &crate::ir::IrBlock,
+    block: &crate::IrBlock,
     terminator: &IrTerminator,
-    entry: &crate::ir::IrBlock,
+    entry: &crate::IrBlock,
     blocks: &HashMap<&str, VerifierLocation>,
     return_is_void: Option<bool>,
     errors: &mut ErrorCollector,
@@ -497,9 +523,9 @@ fn check_terminator(
 
 fn check_target(
     function: &IrFunction,
-    block: &crate::ir::IrBlock,
-    target: &crate::ir::IrLabel,
-    entry: &crate::ir::IrBlock,
+    block: &crate::IrBlock,
+    target: &crate::IrLabel,
+    entry: &crate::IrBlock,
     blocks: &HashMap<&str, VerifierLocation>,
     errors: &mut ErrorCollector,
 ) {
@@ -545,7 +571,7 @@ fn instruction_definition(instruction: &IrInstruction) -> Option<(&IrRegister, D
     }
 }
 
-fn block_source(block: &crate::ir::IrBlock) -> Option<VerifierSource> {
+fn block_source(block: &crate::IrBlock) -> Option<VerifierSource> {
     block.instructions.iter().find_map(|instruction| {
         let IrInstruction::SourceLine { file, line } = instruction else {
             return None;
@@ -568,7 +594,7 @@ fn program_error(invariant: VerifierInvariant, message: String) -> VerifierError
 
 fn block_error(
     function: &IrFunction,
-    block: &crate::ir::IrBlock,
+    block: &crate::IrBlock,
     invariant: VerifierInvariant,
     message: String,
 ) -> VerifierError {
@@ -583,7 +609,7 @@ fn block_error(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{IntWidth, IrBlock, IrLabel, IrValue};
+    use crate::{IntWidth, IrBlock, IrLabel, IrValue};
 
     fn i32_type() -> IrType {
         IrType::Integer(IntWidth::I32)
@@ -604,6 +630,19 @@ mod tests {
             .into_iter()
             .map(|error| error.invariant)
             .collect()
+    }
+
+    #[test]
+    fn rejects_undefined_instruction_and_terminator_operands() {
+        let mut function = function_with_return("bad");
+        let missing = IrRegister::Named("missing".to_owned());
+        function.blocks[0].set_terminator(IrTerminator::Return(Some(IrValue::Register(
+            missing.clone(),
+        ))));
+        assert!(codes(verify_function(&function)).contains(&VerifierInvariant::UndefinedValue));
+        function.blocks[0].set_terminator(IrTerminator::Return(Some(IrValue::Integer(0))));
+        function.blocks[0].push_instruction(IrInstruction::HeapFree { ptr: missing });
+        assert!(codes(verify_function(&function)).contains(&VerifierInvariant::UndefinedValue));
     }
 
     #[test]
@@ -659,25 +698,25 @@ mod tests {
     fn reports_program_identity_and_signature_errors() {
         let mut program = IrProgram::new("");
         for _ in 0..2 {
-            program.push_type_alias(crate::ir::IrTypeAlias {
+            program.push_type_alias(crate::IrTypeAlias {
                 name: "Word".to_owned(),
                 ty: i32_type(),
             });
-            program.extern_fns.push(crate::ir::IrExternFn {
+            program.extern_fns.push(crate::IrExternFn {
                 name: "external".to_owned(),
                 params: Vec::new(),
                 return_type: i32_type(),
             });
             program.push_function(function_with_return("duplicate"));
         }
-        program.global_vars.push(crate::ir::IrGlobalVar {
+        program.global_vars.push(crate::IrGlobalVar {
             name: "collision".to_owned(),
             ty: i32_type(),
             init: None,
             exported: false,
         });
         program.push_function(function_with_return("collision"));
-        program.extern_fns.push(crate::ir::IrExternFn {
+        program.extern_fns.push(crate::IrExternFn {
             name: "declared".to_owned(),
             params: vec![i32_type()],
             return_type: i32_type(),
@@ -738,13 +777,13 @@ mod tests {
         let mut program = IrProgram::new("duplicates");
         program.push_function(function_with_return("same"));
         program.push_function(function_with_return("same"));
-        program.global_vars.push(crate::ir::IrGlobalVar {
+        program.global_vars.push(crate::IrGlobalVar {
             name: "data".to_owned(),
             ty: i32_type(),
             init: None,
             exported: false,
         });
-        program.global_strings.push(crate::ir::IrGlobalString {
+        program.global_strings.push(crate::IrGlobalString {
             name: "data".to_owned(),
             content: String::new(),
         });
@@ -795,14 +834,14 @@ mod tests {
     fn reports_duplicate_values_and_return_shape() {
         let register = IrRegister::Named("value".to_owned());
         let mut function = IrFunction::new("broken", IrType::Void);
-        function.push_param(crate::ir::IrParam {
+        function.push_param(crate::IrParam {
             ty: i32_type(),
             register: register.clone(),
         });
         let mut entry = IrBlock::new("entry");
         entry.push_instruction(IrInstruction::Math {
             dest: register,
-            op: crate::ir::IrMathOp::Add,
+            op: crate::IrMathOp::Add,
             ty: i32_type(),
             lhs: IrValue::Integer(1),
             rhs: IrValue::Integer(2),

@@ -1,5 +1,5 @@
-use crate::ir::instruction::{IrInstruction, IrTerminator};
-use crate::ir::values::IrLabel;
+use crate::instruction::{IrInstruction, IrTerminator};
+use crate::values::IrLabel;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq)]

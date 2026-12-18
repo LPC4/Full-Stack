@@ -65,11 +65,20 @@ pub struct HllOutput {
 
 pub struct HllCompiler {
     config: CompileConfig,
+    capture_debug: bool,
 }
 
 impl HllCompiler {
     pub fn new(config: CompileConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            capture_debug: true,
+        }
+    }
+
+    pub fn without_debug_artifacts(mut self) -> Self {
+        self.capture_debug = false;
+        self
     }
 
     // Returns `source` with the effective prelude prepended, plus the line count the
@@ -115,7 +124,11 @@ impl HllCompiler {
             ]);
         }
 
-        let tokens_display = format!("{token_spans:#?}");
+        let tokens_display = if self.capture_debug {
+            format!("{token_spans:#?}")
+        } else {
+            String::new()
+        };
 
         // Phase 2: Parse
         let mut ast = Parser::new_with_spans(token_spans)
@@ -159,7 +172,11 @@ impl HllCompiler {
         ast = monomorphize_program(&ast, &associated_catalog)
             .map_err(|message| vec![Diagnostic::new(DiagnosticLevel::Error, message)])?;
 
-        let ast_display = format!("{ast:#?}");
+        let ast_display = if self.capture_debug {
+            format!("{ast:#?}")
+        } else {
+            String::new()
+        };
 
         // Phase 3: Semantic analysis (when strict mode enabled)
         if self.config.strict {
@@ -397,6 +414,23 @@ mod tests {
             ..CompileConfig::default()
         })
         .compile(source)
+    }
+
+    #[test]
+    fn disabling_debug_artifacts_preserves_compiled_ir() {
+        let source = "main: () -> i32 { return 7 }";
+        let debug = HllCompiler::new(CompileConfig::default())
+            .compile(source)
+            .expect("compile");
+        let lean = HllCompiler::new(CompileConfig::default())
+            .without_debug_artifacts()
+            .compile(source)
+            .expect("compile");
+        assert!(!debug.tokens_display.is_empty());
+        assert!(!debug.ast_display.is_empty());
+        assert!(lean.tokens_display.is_empty());
+        assert!(lean.ast_display.is_empty());
+        assert_eq!(debug.ir.to_string(), lean.ir.to_string());
     }
 
     fn fixture_root() -> PathBuf {

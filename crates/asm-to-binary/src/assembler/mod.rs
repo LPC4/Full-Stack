@@ -63,6 +63,47 @@ mod tests {
     use crate::rv_instruction::RvInstruction;
     use crate::utils::reg_name;
 
+    #[test]
+    fn byte_alignment_layout_matches_emitted_jump() {
+        let output = Assembler::assemble(&crate::parse_asm_source(
+            None,
+            ".text\n_start:\nj target\n.balign 16\ntarget:\nnop\n",
+        ))
+        .expect("assemble");
+        assert_eq!(output.symbol_address("target"), Some(16));
+        let word = u32::from_le_bytes(output.text_bytes()[..4].try_into().expect("word"));
+        let offset = (((word >> 31) & 1) << 20)
+            | (((word >> 12) & 255) << 12)
+            | (((word >> 20) & 1) << 11)
+            | (((word >> 21) & 1023) << 1);
+        assert_eq!(offset, 16);
+        assert!(Assembler::assemble(&crate::parse_asm_source(None, ".balign 12\nnop")).is_err());
+        assert!(Assembler::assemble(&crate::parse_asm_source(None, ".balign 3\nnop")).is_err());
+        assert!(Assembler::assemble(&crate::parse_asm_source(None, ".align 64\nnop")).is_err());
+    }
+
+    #[test]
+    fn linking_preserves_contribution_and_section_alignment() {
+        let first = Assembler::assemble(&crate::parse_asm_source(
+            None,
+            ".rodata\n.byte 1\n.data\n.byte 2\n",
+        ))
+        .expect("first");
+        let second = Assembler::assemble(&crate::parse_asm_source(
+            None,
+            ".data\n.balign 8\n.globl aligned\naligned:\n.dword 42\n",
+        ))
+        .expect("second");
+        let linked =
+            crate::ObjectLinker::link(&[("first", &first), ("second", &second)]).expect("link");
+        assert_eq!(linked.symbol_address("aligned").expect("symbol") % 8, 0);
+        let offset = linked.symbol_address("aligned").expect("offset") as usize;
+        assert_eq!(
+            &linked.to_flat_binary()[offset..offset + 8],
+            &42u64.to_le_bytes()
+        );
+    }
+
     fn dir(s: &str) -> RvInstruction {
         RvInstruction::Directive(s.to_owned())
     }

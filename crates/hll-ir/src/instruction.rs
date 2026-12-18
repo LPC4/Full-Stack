@@ -1,6 +1,6 @@
-use crate::ir::ops::{IrCastMode, IrCmpOp, IrMathOp, IrUnaryOp};
-use crate::ir::types::IrType;
-use crate::ir::values::{IrLabel, IrRegister, IrValue};
+use crate::ops::{IrCastMode, IrCmpOp, IrMathOp, IrUnaryOp};
+use crate::types::IrType;
+use crate::values::{IrLabel, IrRegister, IrValue};
 use std::fmt;
 
 /// A resolved inline-asm place with exactly one local slot or global symbol.
@@ -149,6 +149,82 @@ pub enum IrInstruction {
         dest: IrRegister,
         name: String,
     },
+}
+
+impl IrInstruction {
+    pub fn for_each_use(&self, mut visit: impl FnMut(&IrRegister)) {
+        fn value(value: &IrValue, visit: &mut impl FnMut(&IrRegister)) {
+            if let IrValue::Register(reg) = value {
+                visit(reg);
+            }
+        }
+        match self {
+            Self::Load { ptr, .. } | Self::HeapFree { ptr } => visit(ptr),
+            Self::Store {
+                ptr,
+                value: operand,
+                ..
+            } => {
+                visit(ptr);
+                value(operand, &mut visit);
+            }
+            Self::Offset { ptr, bytes, .. } => {
+                visit(ptr);
+                value(bytes, &mut visit);
+            }
+            Self::Index { base_ptr, idx, .. } => {
+                visit(base_ptr);
+                value(idx, &mut visit);
+            }
+            Self::Math { lhs, rhs, .. } | Self::Cmp { lhs, rhs, .. } => {
+                value(lhs, &mut visit);
+                value(rhs, &mut visit);
+            }
+            Self::Unary { value: operand, .. } | Self::Cast { value: operand, .. } => {
+                value(operand, &mut visit);
+            }
+            Self::Call { args, .. } => {
+                for arg in args {
+                    value(arg, &mut visit);
+                }
+            }
+            Self::IndirectCall { callee, args, .. } => {
+                value(callee, &mut visit);
+                for arg in args {
+                    value(arg, &mut visit);
+                }
+            }
+            Self::Phi { incoming, .. } => {
+                for (operand, _) in incoming {
+                    value(operand, &mut visit);
+                }
+            }
+            Self::HeapAlloc { count, .. } => {
+                if let Some(count) = count {
+                    value(count, &mut visit);
+                }
+            }
+            Self::InlineAsm { ops } => {
+                for op in ops {
+                    match op {
+                        IrAsmOp::Load { place, .. }
+                        | IrAsmOp::Store { place, .. }
+                        | IrAsmOp::Addr { place, .. } => {
+                            if let Some(reg) = &place.local {
+                                visit(reg);
+                            }
+                        }
+                        IrAsmOp::Raw(_) => {}
+                    }
+                }
+            }
+            Self::Alloc { .. }
+            | Self::Comment(_)
+            | Self::SourceLine { .. }
+            | Self::GlobalRef { .. }
+            | Self::FunctionAddr { .. } => {}
+        }
+    }
 }
 
 impl fmt::Display for IrInstruction {
@@ -347,7 +423,7 @@ impl fmt::Display for IrTerminator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::types::IntWidth;
+    use crate::types::IntWidth;
 
     fn reg(name: &str) -> IrRegister {
         IrRegister::Named(name.to_owned())

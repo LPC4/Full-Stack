@@ -1,7 +1,7 @@
 //! Stack frame layout for a function.
 
 use super::type_utils;
-use hll_to_ir::IrType;
+use hll_ir::IrType;
 use std::collections::HashMap;
 
 pub struct FrameContext {

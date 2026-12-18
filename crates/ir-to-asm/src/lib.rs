@@ -2,7 +2,6 @@
 
 #![expect(
     clippy::cast_possible_wrap,
-    clippy::collapsible_match,
     clippy::doc_markdown,
     clippy::iter_over_hash_type,
     clippy::match_same_arms,

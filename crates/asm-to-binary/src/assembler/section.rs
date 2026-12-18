@@ -45,6 +45,7 @@ pub struct SectionData {
     pub symbols: Vec<(String, u64)>,
     /// Names exported via `.globl` (may be defined here or in another section).
     pub globals: Vec<String>,
+    pub alignment: usize,
 }
 
 impl SectionData {
@@ -54,6 +55,7 @@ impl SectionData {
             bytes: Vec::new(),
             symbols: Vec::new(),
             globals: Vec::new(),
+            alignment: 1,
         }
     }
 

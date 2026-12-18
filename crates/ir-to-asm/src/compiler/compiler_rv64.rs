@@ -1,16 +1,19 @@
+#[path = "call_lowering.rs"]
+mod call_lowering;
+
 use super::{
     assembly_emitter::AssemblyEmitter, data_section::DataSection,
     function_context::FunctionContext, peephole, reg_name, stack_slots, type_utils,
 };
-use asm_to_binary::encode_decode::Reg;
+use asm_to_binary::Reg;
 use asm_to_binary::real::RealInstruction;
 use asm_to_binary::riscv::rv64fd::{
     FcvtDL, FcvtDS, FcvtDW, FcvtLD, FcvtLS, FcvtSD, FcvtSL, FcvtSW, FcvtWD, FcvtWS, Fsgnjn,
     FsgnjnD, fmv_d,
 };
-use asm_to_binary::riscv::rv64i::{Lb, Ld, Lh, Lw, Sb, Sh, Sw};
+use asm_to_binary::riscv::rv64i::{Lb, Ld, Lh, Lw, Sb};
 use asm_to_binary::rv_instruction::RvInstruction;
-use hll_to_ir::{
+use hll_ir::{
     IrCastMode, IrCmpOp, IrInstruction, IrMathOp, IrProgram, IrTerminator, IrType, IrUnaryOp,
     IrValue, TypeLayoutError, VerifierErrors,
 };
@@ -76,8 +79,8 @@ impl From<VerifierErrors> for CodegenError {
 
 // One phi node prepared for edge-copy lowering, plus its staging slot.
 struct PhiCopy {
-    dest: hll_to_ir::IrRegister,
-    incoming: Vec<(IrValue, hll_to_ir::IrLabel)>,
+    dest: hll_ir::IrRegister,
+    incoming: Vec<(IrValue, hll_ir::IrLabel)>,
     scratch_slot: usize,
 }
 
@@ -85,7 +88,7 @@ struct PhiCopy {
 // label, the phis that block owns.
 struct PhiEdges<'a> {
     function: &'a str,
-    pred: &'a hll_to_ir::IrLabel,
+    pred: &'a hll_ir::IrLabel,
     phis: &'a HashMap<String, Vec<PhiCopy>>,
 }
 
@@ -156,8 +159,7 @@ impl CompilerRv64 {
         program: &IrProgram,
     ) -> Result<(String, Vec<RvInstruction>), CodegenError> {
         program.validate_types()?;
-        #[cfg(any(test, debug_assertions))]
-        hll_to_ir::verify_program(program)?;
+        hll_ir::verify_program(program)?;
         self.compile_inner(program);
         let tokens = if self.peephole {
             // Render the text from the optimized tokens so the `.s` view matches
@@ -233,7 +235,7 @@ impl CompilerRv64 {
         }
         for gv in &program.global_vars {
             let size = self.type_size(&gv.ty).max(1);
-            let align = size.min(8);
+            let align = super::type_utils::type_alignment(&gv.ty, &self.type_aliases);
             match &gv.init {
                 None => self.data.add_bss_symbol(&gv.name, size, align, gv.exported),
                 Some(bytes) => self
@@ -252,7 +254,7 @@ impl CompilerRv64 {
             // The front end rewrites large aggregate returns to void plus a
             // hidden `__sret` pointer param; same-module callers must honor it.
             if func.params.first().is_some_and(
-                |p| matches!(&p.register, hll_to_ir::IrRegister::Named(n) if n == "__sret"),
+                |p| matches!(&p.register, hll_ir::IrRegister::Named(n) if n == "__sret"),
             ) {
                 self.functions_with_sret_param.insert(func.name.clone());
             }
@@ -266,7 +268,7 @@ impl CompilerRv64 {
         self.emitter.emit_text_section();
     }
 
-    fn compile_function(&mut self, func: &hll_to_ir::IrFunction) {
+    fn compile_function(&mut self, func: &hll_ir::IrFunction) {
         let return_type = self.resolve_ir_type(&func.return_type);
         self.current_return_type = return_type.clone();
         let is_aggregate = matches!(
@@ -282,7 +284,7 @@ impl CompilerRv64 {
                 matches!(
                     inst,
                     IrInstruction::InlineAsm { ops }
-                        if ops.iter().any(|op| !matches!(op, hll_to_ir::IrAsmOp::Raw(_)))
+                        if ops.iter().any(|op| !matches!(op, hll_ir::IrAsmOp::Raw(_)))
                 )
             })
         });
@@ -376,7 +378,7 @@ impl CompilerRv64 {
     fn emit_phi_edge_copies(
         &mut self,
         edges: &PhiEdges<'_>,
-        target: &hll_to_ir::IrLabel,
+        target: &hll_ir::IrLabel,
         ctx: &mut FunctionContext,
     ) {
         let Some(phis) = edges.phis.get(target.0.as_str()) else {
@@ -472,16 +474,16 @@ impl CompilerRv64 {
             InlineAsm { ops } => {
                 for op in ops {
                     match op {
-                        hll_to_ir::IrAsmOp::Raw(line) => {
+                        hll_ir::IrAsmOp::Raw(line) => {
                             self.emitter.emit_raw(&format!("\t{line}"));
                         }
-                        hll_to_ir::IrAsmOp::Load { reg, place } => {
+                        hll_ir::IrAsmOp::Load { reg, place } => {
                             self.lower_asm_load(reg, place, ctx);
                         }
-                        hll_to_ir::IrAsmOp::Store { place, reg } => {
+                        hll_ir::IrAsmOp::Store { place, reg } => {
                             self.lower_asm_store(place, reg, ctx);
                         }
-                        hll_to_ir::IrAsmOp::Addr { reg, place } => {
+                        hll_ir::IrAsmOp::Addr { reg, place } => {
                             self.lower_asm_addr(reg, place, ctx);
                         }
                     }
@@ -554,9 +556,9 @@ impl CompilerRv64 {
 
     fn lower_load(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         ty: &IrType,
-        ptr: &hll_to_ir::IrRegister,
+        ptr: &hll_ir::IrRegister,
         offset: Option<i64>,
         ctx: &mut FunctionContext,
     ) {
@@ -589,11 +591,11 @@ impl CompilerRv64 {
             let dest_slot = ctx.slot_for_reg(dest).expect("dest slot");
             let fp_tmp = self.emitter.alloc_float_temp_reg();
             match width {
-                hll_to_ir::FloatWidth::F32 => {
+                hll_ir::FloatWidth::F32 => {
                     self.emitter.emit_flw(fp_tmp, addr_tmp, 0);
                     self.emitter.emit_fsw(SP, fp_tmp, dest_slot as i32);
                 }
-                hll_to_ir::FloatWidth::F64 => {
+                hll_ir::FloatWidth::F64 => {
                     self.emitter.emit_fld(fp_tmp, addr_tmp, 0);
                     self.emitter.emit_fsd(SP, fp_tmp, dest_slot as i32);
                 }
@@ -605,19 +607,19 @@ impl CompilerRv64 {
             let loaded_val = dest_phys.unwrap_or_else(|| self.emitter.alloc_temp_reg());
             match &resolved_ty {
                 IrType::Integer(w) => match w {
-                    hll_to_ir::IntWidth::I1 | hll_to_ir::IntWidth::I8 => {
+                    hll_ir::IntWidth::I1 | hll_ir::IntWidth::I8 => {
                         self.emitter
                             .emit_inst(RealInstruction::Lb(Lb::new(loaded_val, addr_tmp, 0)));
                     }
-                    hll_to_ir::IntWidth::I16 => {
+                    hll_ir::IntWidth::I16 => {
                         self.emitter
                             .emit_inst(RealInstruction::Lh(Lh::new(loaded_val, addr_tmp, 0)));
                     }
-                    hll_to_ir::IntWidth::I32 => {
+                    hll_ir::IntWidth::I32 => {
                         self.emitter
                             .emit_inst(RealInstruction::Lw(Lw::new(loaded_val, addr_tmp, 0)));
                     }
-                    hll_to_ir::IntWidth::I64 => {
+                    hll_ir::IntWidth::I64 => {
                         self.emitter
                             .emit_inst(RealInstruction::Ld(Ld::new(loaded_val, addr_tmp, 0)));
                     }
@@ -643,7 +645,7 @@ impl CompilerRv64 {
         &mut self,
         ty: &IrType,
         value: &IrValue,
-        ptr: &hll_to_ir::IrRegister,
+        ptr: &hll_ir::IrRegister,
         offset: Option<i64>,
         ctx: &mut FunctionContext,
     ) {
@@ -678,8 +680,8 @@ impl CompilerRv64 {
 
     fn lower_offset(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
-        ptr: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
+        ptr: &hll_ir::IrRegister,
         bytes: &IrValue,
         ctx: &mut FunctionContext,
     ) {
@@ -696,9 +698,9 @@ impl CompilerRv64 {
 
     fn lower_index(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         ty: &IrType,
-        base_ptr: &hll_to_ir::IrRegister,
+        base_ptr: &hll_ir::IrRegister,
         idx: &IrValue,
         ctx: &mut FunctionContext,
     ) {
@@ -720,7 +722,7 @@ impl CompilerRv64 {
 
     fn lower_math(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         op: &IrMathOp,
         ty: &IrType,
         lhs: &IrValue,
@@ -739,7 +741,7 @@ impl CompilerRv64 {
             .emit_comment(&format!("{op} operation on {ty}"));
         if let IrType::Float(width) = resolved_ty {
             let dest_slot = ctx.slot_for_reg(dest).expect("dest slot");
-            let is_f64 = matches!(width, hll_to_ir::FloatWidth::F64);
+            let is_f64 = matches!(width, hll_ir::FloatWidth::F64);
             let lhs_fp = self.load_float_value_to_temp(lhs, &resolved_ty, ctx);
             let rhs_fp = self.load_float_value_to_temp(rhs, &resolved_ty, ctx);
             let result_fp = self.emitter.alloc_float_temp_reg();
@@ -789,7 +791,7 @@ impl CompilerRv64 {
 
     fn lower_unary(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         op: &IrUnaryOp,
         ty: &IrType,
         value: &IrValue,
@@ -805,7 +807,7 @@ impl CompilerRv64 {
         }
         if let IrType::Float(width) = resolved_ty {
             let dest_slot = ctx.slot_for_reg(dest).expect("dest slot");
-            let is_f64 = matches!(width, hll_to_ir::FloatWidth::F64);
+            let is_f64 = matches!(width, hll_ir::FloatWidth::F64);
             let val_fp = self.load_float_value_to_temp(value, &resolved_ty, ctx);
             let result_fp = self.emitter.alloc_float_temp_reg();
             match op {
@@ -843,7 +845,7 @@ impl CompilerRv64 {
 
     fn lower_cmp(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         op: &IrCmpOp,
         ty: &IrType,
         lhs: &IrValue,
@@ -860,9 +862,9 @@ impl CompilerRv64 {
                 "Comparison operations cannot be performed on aggregate/array type {resolved_ty:?}"
             );
         }
-        let bool_ty = IrType::Integer(hll_to_ir::IntWidth::I1);
+        let bool_ty = IrType::Integer(hll_ir::IntWidth::I1);
         if let IrType::Float(width) = resolved_ty {
-            let is_f64 = matches!(width, hll_to_ir::FloatWidth::F64);
+            let is_f64 = matches!(width, hll_ir::FloatWidth::F64);
             let lhs_fp = self.load_float_value_to_temp(lhs, &resolved_ty, ctx);
             let rhs_fp = self.load_float_value_to_temp(rhs, &resolved_ty, ctx);
             let result_tmp = self.result_reg_for(dest, ctx);
@@ -923,7 +925,7 @@ impl CompilerRv64 {
 
     fn lower_cast_inst(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         mode: IrCastMode,
         value: &IrValue,
         ty: &IrType,
@@ -972,7 +974,7 @@ impl CompilerRv64 {
     // signed conversion is assumed.
     fn lower_cast_f2i(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         value: &IrValue,
         src_ty: &IrType,
         target_ty: &IrType,
@@ -980,8 +982,8 @@ impl CompilerRv64 {
     ) {
         let src_fp = self.load_float_value_to_temp(value, src_ty, ctx);
         let result_tmp = self.result_reg_for(dest, ctx);
-        let from_f64 = matches!(src_ty, IrType::Float(hll_to_ir::FloatWidth::F64));
-        let to_i64 = matches!(target_ty, IrType::Integer(hll_to_ir::IntWidth::I64));
+        let from_f64 = matches!(src_ty, IrType::Float(hll_ir::FloatWidth::F64));
+        let to_i64 = matches!(target_ty, IrType::Integer(hll_ir::IntWidth::I64));
         match (from_f64, to_i64) {
             (false, false) => self
                 .emitter
@@ -1011,8 +1013,8 @@ impl CompilerRv64 {
         let src_ty = self.resolve_value_type(value, ctx);
         let src_tmp = self.load_value_to_temp(value, ctx);
         let result_fp = self.emitter.alloc_float_temp_reg();
-        let to_f64 = matches!(target_ty, IrType::Float(hll_to_ir::FloatWidth::F64));
-        let from_i64 = matches!(src_ty, IrType::Integer(hll_to_ir::IntWidth::I64));
+        let to_f64 = matches!(target_ty, IrType::Float(hll_ir::FloatWidth::F64));
+        let from_i64 = matches!(src_ty, IrType::Integer(hll_ir::IntWidth::I64));
         match (to_f64, from_i64) {
             (false, false) => self
                 .emitter
@@ -1045,8 +1047,8 @@ impl CompilerRv64 {
     ) {
         let src_fp = self.load_float_value_to_temp(value, src_ty, ctx);
         let result_fp = self.emitter.alloc_float_temp_reg();
-        let from_f64 = matches!(src_ty, IrType::Float(hll_to_ir::FloatWidth::F64));
-        let to_f64 = matches!(target_ty, IrType::Float(hll_to_ir::FloatWidth::F64));
+        let from_f64 = matches!(src_ty, IrType::Float(hll_ir::FloatWidth::F64));
+        let to_f64 = matches!(target_ty, IrType::Float(hll_ir::FloatWidth::F64));
         match (from_f64, to_f64) {
             (true, false) => self
                 .emitter
@@ -1063,206 +1065,9 @@ impl CompilerRv64 {
         }
     }
 
-    fn lower_call(
-        &mut self,
-        dest: &Option<hll_to_ir::IrRegister>,
-        function: &str,
-        args: &[IrValue],
-        ctx: &mut FunctionContext,
-    ) {
-        self.emitter.reset_temp_counter();
-        // For externals (absent from the IR) fall back to the dest register's
-        // type so aggregate/slice returns stay on the aggregate path.
-        let mut func_return_type = self.function_return_types.get(function).cloned();
-        if func_return_type.is_none()
-            && let Some(d) = dest.as_ref()
-        {
-            func_return_type = ctx.type_for_reg(d);
-        }
-        let func_return_type =
-            func_return_type.unwrap_or(IrType::Integer(hll_to_ir::IntWidth::I64));
-        let resolved_ret_ty = self.resolve_ir_type(&func_return_type);
-        let is_agg_return = matches!(
-            resolved_ret_ty,
-            IrType::Aggregate(_) | IrType::Array { .. } | IrType::Slice(_)
-        );
-        // A same-module callee rewritten by the front end returns void but
-        // still expects the hidden result pointer as its first argument.
-        let callee_takes_sret_param = self.functions_with_sret_param.contains(function);
-        let needs_sret = (is_agg_return && !self.can_return_in_registers(&resolved_ret_ty))
-            || callee_takes_sret_param;
-
-        self.emitter
-            .emit_comment(&format!("--- Function Call: {function} ---"));
-        if needs_sret {
-            self.emitter
-                .emit_comment("Using sret convention for large aggregate return");
-        }
-
-        let mut arg_index = 0;
-        if needs_sret {
-            if let Some(dest_reg) = dest {
-                let dest_slot = ctx.slot_for_reg(dest_reg).expect("dest slot for sret");
-                let sret_ptr = self.emitter.alloc_temp_reg();
-                self.emitter.emit_add_imm(sret_ptr, SP, dest_slot as i64);
-                self.emitter.emit_mv(reg_for_arg(0), sret_ptr);
-                arg_index = 1;
-            } else {
-                panic!("Call with aggregate return must have a destination");
-            }
-        }
-
-        self.emitter
-            .emit_comment(&format!("Passing {} arguments", args.len()));
-
-        // Aggregates pass as one indirect integer ABI argument, so fields never
-        // split across scalar registers. The callee copies from the pointer.
-        let total_abi_args = arg_index + args.len();
-        let excess_count = total_abi_args.saturating_sub(8);
-        let aligned_bytes = if excess_count == 0 {
-            0
-        } else {
-            let stack_bytes = (excess_count * 8) as i64;
-            if stack_bytes % 16 == 0 {
-                stack_bytes
-            } else {
-                stack_bytes + (16 - stack_bytes % 16)
-            }
-        };
-        if aligned_bytes > 0 {
-            self.emitter
-                .emit_comment("Pushing excess arguments to stack");
-        }
-
-        // Store overflow values below sp before moving sp, because aggregate
-        // source slots are addressed relative to the caller's current frame.
-        for arg in args {
-            let ty = self.resolve_ir_type(&self.resolve_value_type(arg, ctx));
-            let is_aggregate = matches!(
-                &ty,
-                IrType::Aggregate(_) | IrType::Array { .. } | IrType::Slice(_)
-            );
-            let value_reg = if is_aggregate {
-                let IrValue::Register(reg) = arg else {
-                    panic!("aggregate call argument must be a register")
-                };
-                let slot = ctx.slot_for_reg(reg).expect("aggregate argument slot");
-                let address = self.emitter.alloc_temp_reg();
-                self.emitter.emit_add_imm(address, SP, slot as i64);
-                address
-            } else if let IrType::Float(width) = &ty {
-                let width = *width;
-                let value = self.load_float_value_to_temp(arg, &IrType::Float(width), ctx);
-                if arg_index < 8 {
-                    self.emit_float_move(reg_for_arg(arg_index), value, width);
-                    arg_index += 1;
-                    continue;
-                }
-                value
-            } else {
-                self.load_value_to_temp(arg, ctx)
-            };
-
-            if arg_index < 8 {
-                self.emitter.emit_mv(reg_for_arg(arg_index), value_reg);
-            } else {
-                let offset = (((arg_index - 8) * 8) as i64 - aligned_bytes) as i32;
-                if matches!(ty, IrType::Float(_)) {
-                    match ty {
-                        IrType::Float(hll_to_ir::FloatWidth::F32) => {
-                            self.emitter.emit_fsw(SP, value_reg, offset);
-                        }
-                        IrType::Float(hll_to_ir::FloatWidth::F64) => {
-                            self.emitter.emit_fsd(SP, value_reg, offset);
-                        }
-                        _ => unreachable!(),
-                    }
-                } else {
-                    self.emitter.emit_sd(SP, value_reg, offset);
-                }
-            }
-            arg_index += 1;
-        }
-        if aligned_bytes > 0 {
-            self.emitter.emit_add_imm(SP, SP, -aligned_bytes);
-        }
-
-        self.emitter.emit_jal(RA, function);
-
-        // Reclaim the stack space used for the excess arguments.
-        if aligned_bytes > 0 {
-            self.emitter.emit_add_imm(SP, SP, aligned_bytes);
-        }
-
-        if is_agg_return && !needs_sret {
-            self.emitter
-                .emit_comment("Unpacking small aggregate return from a0/a1");
-            if let Some(dest_reg) = dest {
-                let dest_slot = ctx.slot_for_reg(dest_reg).expect("dest slot");
-                {
-                    let total_size = self.type_size(&resolved_ret_ty);
-                    let chunk0 = total_size.min(8);
-                    if chunk0 == 8 {
-                        self.emitter.emit_sd(SP, A0, dest_slot as i32);
-                    } else if chunk0 >= 4 {
-                        self.emitter.emit_inst(RealInstruction::Sw(Sw::new(
-                            SP,
-                            A0,
-                            dest_slot as i32,
-                        )));
-                    } else if chunk0 >= 2 {
-                        self.emitter.emit_inst(RealInstruction::Sh(Sh::new(
-                            SP,
-                            A0,
-                            dest_slot as i32,
-                        )));
-                    } else {
-                        self.emitter.emit_inst(RealInstruction::Sb(Sb::new(
-                            SP,
-                            A0,
-                            dest_slot as i32,
-                        )));
-                    }
-                    if total_size > 8 {
-                        let remaining = total_size - 8;
-                        if remaining >= 8 {
-                            self.emitter.emit_sd(SP, A1, (dest_slot + 8) as i32);
-                        } else if remaining >= 4 {
-                            self.emitter.emit_inst(RealInstruction::Sw(Sw::new(
-                                SP,
-                                A1,
-                                (dest_slot + 8) as i32,
-                            )));
-                        } else if remaining >= 2 {
-                            self.emitter.emit_inst(RealInstruction::Sh(Sh::new(
-                                SP,
-                                A1,
-                                (dest_slot + 8) as i32,
-                            )));
-                        } else {
-                            self.emitter.emit_inst(RealInstruction::Sb(Sb::new(
-                                SP,
-                                A1,
-                                (dest_slot + 8) as i32,
-                            )));
-                        }
-                    }
-                }
-            }
-        } else if !is_agg_return
-            && !needs_sret
-            && let Some(dest) = dest
-        {
-            let resolved_return_ty = self.resolve_ir_type(&func_return_type);
-            self.store_int_result_from(dest, A0, &resolved_return_ty, ctx);
-        }
-        self.emitter
-            .emit_comment(&format!("--- End Function Call: {function} ---"));
-    }
-
     fn lower_global_ref(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         name: &str,
         ctx: &mut FunctionContext,
     ) {
@@ -1274,7 +1079,7 @@ impl CompilerRv64 {
         self.commit_canonical_result(dest, temp, &ptr_ty, ctx);
     }
 
-    fn lower_asm_load(&mut self, reg: &str, place: &hll_to_ir::IrAsmPlace, ctx: &FunctionContext) {
+    fn lower_asm_load(&mut self, reg: &str, place: &hll_ir::IrAsmPlace, ctx: &FunctionContext) {
         let dest = riscv_model::IntReg::parse(reg)
             .expect("validated asm bridge register")
             .number();
@@ -1283,14 +1088,14 @@ impl CompilerRv64 {
         self.emitter.emit_load_typed(dest, dest, &ty, 0);
     }
 
-    fn lower_asm_addr(&mut self, reg: &str, place: &hll_to_ir::IrAsmPlace, ctx: &FunctionContext) {
+    fn lower_asm_addr(&mut self, reg: &str, place: &hll_ir::IrAsmPlace, ctx: &FunctionContext) {
         let dest = riscv_model::IntReg::parse(reg)
             .expect("validated asm bridge register")
             .number();
         self.emit_asm_place_address(dest, place, ctx);
     }
 
-    fn lower_asm_store(&mut self, place: &hll_to_ir::IrAsmPlace, reg: &str, ctx: &FunctionContext) {
+    fn lower_asm_store(&mut self, place: &hll_ir::IrAsmPlace, reg: &str, ctx: &FunctionContext) {
         let source = riscv_model::IntReg::parse(reg)
             .expect("validated asm bridge register")
             .number();
@@ -1318,7 +1123,7 @@ impl CompilerRv64 {
     fn emit_asm_place_address(
         &mut self,
         dest: Reg,
-        place: &hll_to_ir::IrAsmPlace,
+        place: &hll_ir::IrAsmPlace,
         ctx: &FunctionContext,
     ) {
         if let Some(offset) = Self::asm_local_offset(place, ctx) {
@@ -1358,7 +1163,7 @@ impl CompilerRv64 {
         &mut self,
         address: Reg,
         auxiliary: Reg,
-        place: &hll_to_ir::IrAsmPlace,
+        place: &hll_ir::IrAsmPlace,
         ctx: &FunctionContext,
     ) {
         if let Some(offset) = Self::asm_local_offset(place, ctx) {
@@ -1378,7 +1183,7 @@ impl CompilerRv64 {
         }
     }
 
-    fn asm_local_offset(place: &hll_to_ir::IrAsmPlace, ctx: &FunctionContext) -> Option<i64> {
+    fn asm_local_offset(place: &hll_ir::IrAsmPlace, ctx: &FunctionContext) -> Option<i64> {
         let local = place.local.as_ref()?;
         let slot = i64::try_from(ctx.slot_for_reg(local).expect("asm local slot"))
             .expect("stack offset fits i64");
@@ -1398,7 +1203,7 @@ impl CompilerRv64 {
 
     fn lower_function_addr(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         name: &str,
         ctx: &mut FunctionContext,
     ) {
@@ -1413,176 +1218,9 @@ impl CompilerRv64 {
         self.commit_canonical_result(dest, temp, &ptr_ty, ctx);
     }
 
-    fn lower_indirect_call(
-        &mut self,
-        dest: &Option<hll_to_ir::IrRegister>,
-        callee: &IrValue,
-        callee_ty: &IrType,
-        args: &[IrValue],
-        ctx: &mut FunctionContext,
-    ) {
-        self.emitter.reset_temp_counter();
-        let func_return_type = match callee_ty {
-            IrType::FunctionPointer { return_type, .. } => *return_type.clone(),
-            _ => IrType::Integer(hll_to_ir::IntWidth::I64),
-        };
-        let resolved_ret_ty = self.resolve_ir_type(&func_return_type);
-        let is_agg_return = matches!(
-            resolved_ret_ty,
-            IrType::Aggregate(_) | IrType::Array { .. } | IrType::Slice(_)
-        );
-        let needs_sret = is_agg_return && !self.can_return_in_registers(&resolved_ret_ty);
-
-        self.emitter.emit_comment("--- Indirect Function Call ---");
-        if needs_sret {
-            self.emitter
-                .emit_comment("Using sret convention for large aggregate return");
-        }
-
-        let mut arg_index = 0;
-        if needs_sret {
-            if let Some(dest_reg) = dest {
-                let dest_slot = ctx.slot_for_reg(dest_reg).expect("dest slot for sret");
-                let sret_ptr = self.emitter.alloc_temp_reg();
-                self.emitter.emit_add_imm(sret_ptr, SP, dest_slot as i64);
-                self.emitter.emit_mv(reg_for_arg(0), sret_ptr);
-                arg_index = 1;
-            } else {
-                panic!("Call with aggregate return must have a destination");
-            }
-        }
-
-        self.emitter
-            .emit_comment(&format!("Passing {} arguments", args.len()));
-
-        let total_abi_args = arg_index + args.len();
-        let excess_count = total_abi_args.saturating_sub(8);
-        let aligned_bytes = if excess_count == 0 {
-            0
-        } else {
-            let stack_bytes = (excess_count * 8) as i64;
-            if stack_bytes % 16 == 0 {
-                stack_bytes
-            } else {
-                stack_bytes + (16 - stack_bytes % 16)
-            }
-        };
-        if aligned_bytes > 0 {
-            self.emitter
-                .emit_comment("Pushing excess arguments to stack");
-        }
-
-        for arg in args {
-            let ty = self.resolve_ir_type(&self.resolve_value_type(arg, ctx));
-            let is_aggregate = matches!(
-                &ty,
-                IrType::Aggregate(_) | IrType::Array { .. } | IrType::Slice(_)
-            );
-            let value_reg = if is_aggregate {
-                let IrValue::Register(reg) = arg else {
-                    panic!("aggregate call argument must be a register")
-                };
-                let slot = ctx.slot_for_reg(reg).expect("aggregate argument slot");
-                let address = self.emitter.alloc_temp_reg();
-                self.emitter.emit_add_imm(address, SP, slot as i64);
-                address
-            } else if let IrType::Float(width) = &ty {
-                let width = *width;
-                let value = self.load_float_value_to_temp(arg, &IrType::Float(width), ctx);
-                if arg_index < 8 {
-                    self.emit_float_move(reg_for_arg(arg_index), value, width);
-                    arg_index += 1;
-                    continue;
-                }
-                value
-            } else {
-                self.load_value_to_temp(arg, ctx)
-            };
-
-            if arg_index < 8 {
-                self.emitter.emit_mv(reg_for_arg(arg_index), value_reg);
-            } else {
-                let offset = (((arg_index - 8) * 8) as i64 - aligned_bytes) as i32;
-                if matches!(ty, IrType::Float(_)) {
-                    match ty {
-                        IrType::Float(hll_to_ir::FloatWidth::F32) => {
-                            self.emitter.emit_fsw(SP, value_reg, offset);
-                        }
-                        IrType::Float(hll_to_ir::FloatWidth::F64) => {
-                            self.emitter.emit_fsd(SP, value_reg, offset);
-                        }
-                        _ => unreachable!(),
-                    }
-                } else {
-                    self.emitter.emit_sd(SP, value_reg, offset);
-                }
-            }
-            arg_index += 1;
-        }
-
-        let callee_reg = self.load_value_to_temp(callee, ctx);
-        if aligned_bytes > 0 {
-            self.emitter.emit_add_imm(SP, SP, -aligned_bytes);
-        }
-        self.emitter.emit_jalr(RA, callee_reg, 0);
-        if aligned_bytes > 0 {
-            self.emitter.emit_add_imm(SP, SP, aligned_bytes);
-        }
-
-        if is_agg_return && !needs_sret {
-            self.emitter
-                .emit_comment("Unpacking small aggregate return from a0/a1");
-            if let Some(dest_reg) = dest {
-                let dest_slot = ctx.slot_for_reg(dest_reg).expect("dest slot");
-                let total_size = self.type_size(&resolved_ret_ty);
-                let chunk0 = total_size.min(8);
-                if chunk0 == 8 {
-                    self.emitter.emit_sd(SP, A0, dest_slot as i32);
-                } else if chunk0 >= 4 {
-                    self.emitter
-                        .emit_inst(RealInstruction::Sw(Sw::new(SP, A0, dest_slot as i32)));
-                } else if chunk0 >= 2 {
-                    self.emitter
-                        .emit_inst(RealInstruction::Sh(Sh::new(SP, A0, dest_slot as i32)));
-                } else {
-                    self.emitter
-                        .emit_inst(RealInstruction::Sb(Sb::new(SP, A0, dest_slot as i32)));
-                }
-                if total_size > 8 {
-                    let remaining = total_size - 8;
-                    if remaining >= 8 {
-                        self.emitter.emit_sd(SP, A1, (dest_slot + 8) as i32);
-                    } else if remaining >= 4 {
-                        self.emitter.emit_inst(RealInstruction::Sw(Sw::new(
-                            SP,
-                            A1,
-                            (dest_slot + 8) as i32,
-                        )));
-                    } else if remaining >= 2 {
-                        self.emitter.emit_inst(RealInstruction::Sh(Sh::new(
-                            SP,
-                            A1,
-                            (dest_slot + 8) as i32,
-                        )));
-                    } else {
-                        self.emitter.emit_inst(RealInstruction::Sb(Sb::new(
-                            SP,
-                            A1,
-                            (dest_slot + 8) as i32,
-                        )));
-                    }
-                }
-            }
-        } else if !is_agg_return && let Some(dest) = dest {
-            self.store_int_result_from(dest, A0, &resolved_ret_ty, ctx);
-        }
-        self.emitter
-            .emit_comment("--- End Indirect Function Call ---");
-    }
-
     fn lower_heap_alloc(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         ty: &IrType,
         count: &Option<IrValue>,
         ctx: &mut FunctionContext,
@@ -1645,7 +1283,7 @@ impl CompilerRv64 {
         self.emitter.emit_label(&zero_done);
     }
 
-    fn lower_heap_free(&mut self, ptr: &hll_to_ir::IrRegister, ctx: &mut FunctionContext) {
+    fn lower_heap_free(&mut self, ptr: &hll_ir::IrRegister, ctx: &mut FunctionContext) {
         self.emitter.reset_temp_counter();
         let ptr_tmp = self.load_value_to_temp(&IrValue::Register(ptr.clone()), ctx);
         self.emitter.emit_mv(A0, ptr_tmp);
@@ -1789,10 +1427,10 @@ impl CompilerRv64 {
                 if matches!(resolved_val, IrType::Float(_)) {
                     let val_fp = self.load_float_value_to_temp(val, &resolved_val, ctx);
                     match resolved_val {
-                        IrType::Float(hll_to_ir::FloatWidth::F32) => {
+                        IrType::Float(hll_ir::FloatWidth::F32) => {
                             self.emitter.emit_fmv_s(FA0, val_fp);
                         }
-                        IrType::Float(hll_to_ir::FloatWidth::F64) => {
+                        IrType::Float(hll_ir::FloatWidth::F64) => {
                             self.emitter
                                 .emit_inst(RealInstruction::FsgnjD(fmv_d(FA0, val_fp)));
                         }
@@ -1811,7 +1449,7 @@ impl CompilerRv64 {
 
     // The dest's assigned physical register, or a fresh scratch temp when the
     // dest lives in a stack slot.
-    fn result_reg_for(&mut self, dest: &hll_to_ir::IrRegister, ctx: &FunctionContext) -> Reg {
+    fn result_reg_for(&mut self, dest: &hll_ir::IrRegister, ctx: &FunctionContext) -> Reg {
         ctx.phys_reg_for(dest)
             .unwrap_or_else(|| self.emitter.alloc_temp_reg())
     }
@@ -1820,7 +1458,7 @@ impl CompilerRv64 {
     // in place, slot dests are stored.
     fn commit_int_result(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         result: Reg,
         ty: &IrType,
         ctx: &FunctionContext,
@@ -1838,7 +1476,7 @@ impl CompilerRv64 {
     // canonical sign-extended (comparisons yield 0 or 1).
     fn commit_canonical_result(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         result: Reg,
         ty: &IrType,
         ctx: &FunctionContext,
@@ -1854,7 +1492,7 @@ impl CompilerRv64 {
     // dest register or slot.
     fn store_int_result_from(
         &mut self,
-        dest: &hll_to_ir::IrRegister,
+        dest: &hll_ir::IrRegister,
         src: Reg,
         ty: &IrType,
         ctx: &FunctionContext,
@@ -1871,7 +1509,7 @@ impl CompilerRv64 {
 
     fn resolve_ptr_to_addr(
         &mut self,
-        ptr: &hll_to_ir::IrRegister,
+        ptr: &hll_ir::IrRegister,
         ctx: &FunctionContext,
         byte_offset: Option<i32>,
     ) -> Reg {
@@ -1923,7 +1561,7 @@ impl CompilerRv64 {
                 } else {
                     let ty = ctx
                         .type_for_reg(reg)
-                        .unwrap_or(IrType::Integer(hll_to_ir::IntWidth::I64));
+                        .unwrap_or(IrType::Integer(hll_ir::IntWidth::I64));
                     self.emitter.emit_load_from_slot(temp, slot, &ty);
                 }
             }
@@ -1959,12 +1597,12 @@ impl CompilerRv64 {
                 let slot = ctx.slot_for_reg(reg).expect("reg slot");
                 let ty = ctx
                     .type_for_reg(reg)
-                    .unwrap_or(IrType::Float(hll_to_ir::FloatWidth::F32));
+                    .unwrap_or(IrType::Float(hll_ir::FloatWidth::F32));
                 match ty {
-                    IrType::Float(hll_to_ir::FloatWidth::F32) => {
+                    IrType::Float(hll_ir::FloatWidth::F32) => {
                         self.emitter.emit_flw(temp, SP, slot as i32);
                     }
-                    IrType::Float(hll_to_ir::FloatWidth::F64) => {
+                    IrType::Float(hll_ir::FloatWidth::F64) => {
                         self.emitter.emit_fld(temp, SP, slot as i32);
                     }
                     _ => panic!("Expected float type for float register load"),
@@ -1973,7 +1611,7 @@ impl CompilerRv64 {
             IrValue::Float(f) => {
                 let int_tmp = self.emitter.alloc_temp_reg();
                 match float_ty {
-                    IrType::Float(hll_to_ir::FloatWidth::F64) => {
+                    IrType::Float(hll_ir::FloatWidth::F64) => {
                         // Move the full 64-bit pattern via fmv.d.x.
                         self.emitter.emit_li(int_tmp, f.to_bits() as i64);
                         self.emitter.emit_fmv_d_x(temp, int_tmp);
@@ -1994,7 +1632,7 @@ impl CompilerRv64 {
 
     fn load_pointer_operand_to_temp(
         &mut self,
-        reg: &hll_to_ir::IrRegister,
+        reg: &hll_ir::IrRegister,
         ctx: &FunctionContext,
     ) -> Reg {
         if let Some(phys) = ctx.phys_reg_for(reg) {
@@ -2019,19 +1657,19 @@ impl CompilerRv64 {
             // Zero-extend from `src_ty`, not the target: a sign-extending load
             // (lb/lh/lw) may have set high bits that must be cleared.
             IrCastMode::Zext => match self.resolve_ir_type(src_ty) {
-                IrType::Integer(hll_to_ir::IntWidth::I1) => {
+                IrType::Integer(hll_ir::IntWidth::I1) => {
                     self.emitter.emit_slli(rd, rs, 63);
                     self.emitter.emit_srli(rd, rd, 63);
                 }
-                IrType::Integer(hll_to_ir::IntWidth::I8) => {
+                IrType::Integer(hll_ir::IntWidth::I8) => {
                     self.emitter.emit_slli(rd, rs, 56);
                     self.emitter.emit_srli(rd, rd, 56);
                 }
-                IrType::Integer(hll_to_ir::IntWidth::I16) => {
+                IrType::Integer(hll_ir::IntWidth::I16) => {
                     self.emitter.emit_slli(rd, rs, 48);
                     self.emitter.emit_srli(rd, rd, 48);
                 }
-                IrType::Integer(hll_to_ir::IntWidth::I32) => {
+                IrType::Integer(hll_ir::IntWidth::I32) => {
                     self.emitter.emit_slli(rd, rs, 32);
                     self.emitter.emit_srli(rd, rd, 32);
                 }
@@ -2039,17 +1677,17 @@ impl CompilerRv64 {
                 _ => self.emitter.emit_mv(rd, rs),
             },
             IrCastMode::Sext => match ty {
-                IrType::Integer(hll_to_ir::IntWidth::I32) => {
+                IrType::Integer(hll_ir::IntWidth::I32) => {
                     self.emitter.emit_addiw(rd, rs, 0);
                 }
-                IrType::Integer(hll_to_ir::IntWidth::I64) | IrType::Pointer(_) => {
+                IrType::Integer(hll_ir::IntWidth::I64) | IrType::Pointer(_) => {
                     self.emitter.emit_mv(rd, rs);
                 }
-                IrType::Integer(hll_to_ir::IntWidth::I16) => {
+                IrType::Integer(hll_ir::IntWidth::I16) => {
                     self.emitter.emit_slli(rd, rs, 48);
                     self.emitter.emit_srai(rd, rd, 48);
                 }
-                IrType::Integer(hll_to_ir::IntWidth::I8) => {
+                IrType::Integer(hll_ir::IntWidth::I8) => {
                     self.emitter.emit_slli(rd, rs, 56);
                     self.emitter.emit_srai(rd, rd, 56);
                 }
@@ -2067,23 +1705,23 @@ impl CompilerRv64 {
         match val {
             IrValue::Register(reg) => ctx
                 .type_for_reg(reg)
-                .unwrap_or(IrType::Integer(hll_to_ir::IntWidth::I64)),
-            IrValue::Integer(_) => IrType::Integer(hll_to_ir::IntWidth::I64),
-            IrValue::Bool(_) => IrType::Integer(hll_to_ir::IntWidth::I1),
-            IrValue::Float(_) => IrType::Float(hll_to_ir::FloatWidth::F64),
+                .unwrap_or(IrType::Integer(hll_ir::IntWidth::I64)),
+            IrValue::Integer(_) => IrType::Integer(hll_ir::IntWidth::I64),
+            IrValue::Bool(_) => IrType::Integer(hll_ir::IntWidth::I1),
+            IrValue::Float(_) => IrType::Float(hll_ir::FloatWidth::F64),
             IrValue::Null => IrType::Pointer(Box::new(IrType::Void)),
             IrValue::GlobalString(_) => {
-                IrType::Pointer(Box::new(IrType::Integer(hll_to_ir::IntWidth::I8)))
+                IrType::Pointer(Box::new(IrType::Integer(hll_ir::IntWidth::I8)))
             }
         }
     }
 
     // Width picks the move (`fmv.s` for f32, `fmv.d` for f64). Used to place
     // float call arguments.
-    fn emit_float_move(&mut self, dst: Reg, src: Reg, width: hll_to_ir::FloatWidth) {
+    fn emit_float_move(&mut self, dst: Reg, src: Reg, width: hll_ir::FloatWidth) {
         match width {
-            hll_to_ir::FloatWidth::F32 => self.emitter.emit_fmv_s(dst, src),
-            hll_to_ir::FloatWidth::F64 => self.emitter.emit_fmv_d(dst, src),
+            hll_ir::FloatWidth::F32 => self.emitter.emit_fmv_s(dst, src),
+            hll_ir::FloatWidth::F64 => self.emitter.emit_fmv_d(dst, src),
         }
     }
 
@@ -2098,7 +1736,7 @@ impl CompilerRv64 {
 }
 
 // The first source marker in `func`, used to attribute the prologue.
-fn first_source_line(func: &hll_to_ir::IrFunction) -> Option<(&str, u32)> {
+fn first_source_line(func: &hll_ir::IrFunction) -> Option<(&str, u32)> {
     func.blocks
         .iter()
         .flat_map(|block| &block.instructions)
@@ -2125,10 +1763,35 @@ fn reg_for_arg(i: usize) -> Reg {
 #[cfg(test)]
 mod tests {
     use super::{CodegenError, CompilerRv64, reg_for_arg};
-    use hll_to_ir::{
+    use hll_ir::{
         IntWidth, IrBlock, IrCastMode, IrFunction, IrInstruction, IrMathOp, IrProgram, IrRegister,
         IrTerminator, IrType, IrValue,
     };
+
+    #[test]
+    fn byte_array_global_uses_element_alignment_and_invalid_ir_is_rejected() {
+        let mut program = IrProgram::new("globals");
+        program.push_global_var(hll_ir::IrGlobalVar {
+            name: "bytes".to_owned(),
+            ty: IrType::Array {
+                len: 3,
+                element: Box::new(IrType::Integer(IntWidth::I8)),
+            },
+            init: Some(vec![1, 2, 3]),
+            exported: false,
+        });
+        let asm = CompilerRv64::new().compile(&program).expect("globals");
+        assert!(asm.contains(".balign 1"));
+        assert!(!asm.contains(".balign 3"));
+        let mut function = IrFunction::new("bad", IrType::Integer(IntWidth::I64));
+        let mut entry = IrBlock::new("entry");
+        entry.set_terminator(IrTerminator::Return(Some(IrValue::Register(
+            IrRegister::Named("missing".to_owned()),
+        ))));
+        function.push_block(entry);
+        program.push_function(function);
+        assert!(CompilerRv64::new().compile(&program).is_err());
+    }
 
     #[test]
     fn target_profile_rejects_selected_extension_instruction() {
@@ -2369,7 +2032,7 @@ main: (arg: u8) -> i32 {
             .expect_err("unresolved type");
         assert_eq!(
             error,
-            super::CodegenError::TypeLayout(hll_to_ir::TypeLayoutError::UnresolvedName(
+            super::CodegenError::TypeLayout(hll_ir::TypeLayoutError::UnresolvedName(
                 "Missing".to_owned()
             ))
         );
@@ -2378,7 +2041,7 @@ main: (arg: u8) -> i32 {
     #[test]
     fn invalid_branch_target_stops_codegen_before_lowering() {
         let mut block = IrBlock::new("entry");
-        block.set_terminator(IrTerminator::Jump(hll_to_ir::IrLabel::new("missing")));
+        block.set_terminator(IrTerminator::Jump(hll_ir::IrLabel::new("missing")));
         let mut function = IrFunction::new("main", IrType::Integer(IntWidth::I32));
         function.push_block(block);
         let mut program = IrProgram::new("invalid");
@@ -2392,7 +2055,7 @@ main: (arg: u8) -> i32 {
         };
         assert_eq!(
             errors.errors[0].invariant,
-            hll_to_ir::VerifierInvariant::UnknownBlockTarget
+            hll_ir::VerifierInvariant::UnknownBlockTarget
         );
     }
 }

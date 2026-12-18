@@ -9,6 +9,7 @@ name = "hll_to_ir"
 path = "src/lib.rs"
 
 [dependencies]
+hll_ir = { path = "../hll-ir" }
 fs_utils = { path = "../fs-utils" }
 os_runtime = { path = "../os-runtime" }
 riscv_model = { path = "../riscv-model" }

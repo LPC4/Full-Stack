@@ -2,7 +2,7 @@
 //! a slot. See the crate README for the rationale and algorithm.
 
 use super::function_context::FunctionContext;
-use hll_to_ir::{IrFunction, IrInstruction, IrRegister, IrTerminator, IrType, IrValue};
+use hll_ir::{IrFunction, IrInstruction, IrRegister, IrTerminator, IrType, IrValue};
 use std::collections::{HashMap, HashSet};
 
 /// Assign stack slots to every value register that still needs one (Alloc destinations excluded).
@@ -257,54 +257,8 @@ fn value_reg(value: &IrValue) -> Option<IrRegister> {
 }
 
 pub(super) fn inst_uses(inst: &IrInstruction) -> Vec<IrRegister> {
-    use IrInstruction::{
-        Call, Cast, Cmp, HeapAlloc, HeapFree, Index, IndirectCall, Load, Math, Offset, Phi, Store,
-        Unary,
-    };
     let mut uses = Vec::new();
-    match inst {
-        Load { ptr, .. } => uses.push(ptr.clone()),
-        Store { value, ptr, .. } => {
-            uses.extend(value_reg(value));
-            uses.push(ptr.clone());
-        }
-        Offset { ptr, bytes, .. } => {
-            uses.push(ptr.clone());
-            uses.extend(value_reg(bytes));
-        }
-        Index { base_ptr, idx, .. } => {
-            uses.push(base_ptr.clone());
-            uses.extend(value_reg(idx));
-        }
-        Math { lhs, rhs, .. } | Cmp { lhs, rhs, .. } => {
-            uses.extend(value_reg(lhs));
-            uses.extend(value_reg(rhs));
-        }
-        Unary { value, .. } | Cast { value, .. } => uses.extend(value_reg(value)),
-        Call { args, .. } => {
-            for arg in args {
-                uses.extend(value_reg(arg));
-            }
-        }
-        IndirectCall { callee, args, .. } => {
-            uses.extend(value_reg(callee));
-            for arg in args {
-                uses.extend(value_reg(arg));
-            }
-        }
-        Phi { incoming, .. } => {
-            for (value, _) in incoming {
-                uses.extend(value_reg(value));
-            }
-        }
-        HeapAlloc { count, .. } => {
-            if let Some(value) = count {
-                uses.extend(value_reg(value));
-            }
-        }
-        HeapFree { ptr } => uses.push(ptr.clone()),
-        _ => {}
-    }
+    inst.for_each_use(|reg| uses.push(reg.clone()));
     uses
 }
 
@@ -344,7 +298,7 @@ mod tests {
     use super::*;
     use crate::compiler::function_context::FunctionContext;
     use crate::compiler::stack_slots::assign_stack_slots;
-    use hll_to_ir::{IntWidth, IrBlock, IrMathOp, IrTerminator, IrValue};
+    use hll_ir::{IntWidth, IrBlock, IrMathOp, IrTerminator, IrValue};
     use std::collections::HashMap;
 
     fn i64_ty() -> IrType {
@@ -434,7 +388,7 @@ mod tests {
 
         let mut entry = IrBlock::new("entry");
         entry.push_instruction(lit_math("acc", 0, 0));
-        entry.set_terminator(IrTerminator::Jump(hll_to_ir::IrLabel::new("body")));
+        entry.set_terminator(IrTerminator::Jump(hll_ir::IrLabel::new("body")));
         func.push_block(entry);
 
         let mut body = IrBlock::new("body");
@@ -455,8 +409,8 @@ mod tests {
         });
         body.set_terminator(IrTerminator::Branch {
             cond: IrValue::Register(reg("acc")),
-            then_label: hll_to_ir::IrLabel::new("body"),
-            else_label: hll_to_ir::IrLabel::new("done"),
+            then_label: hll_ir::IrLabel::new("body"),
+            else_label: hll_ir::IrLabel::new("done"),
         });
         func.push_block(body);
 

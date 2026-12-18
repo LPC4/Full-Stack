@@ -6,7 +6,7 @@
 //! register is `rs1`. For immediate variants (CSRRWI, CSRRSI, CSRRCI)
 //! the 5-bit unsigned immediate is placed in the `rs1` field bits.
 
-use crate::encode_decode::Reg;
+use crate::Reg;
 use crate::traits::Instruction;
 use crate::utils::reg_name;
 

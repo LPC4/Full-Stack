@@ -10,17 +10,13 @@ macro_rules! r_inst {
     ($name:ident $(,)?) => {
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub struct $name {
-            pub rd: crate::encode_decode::Reg,
-            pub rs1: crate::encode_decode::Reg,
-            pub rs2: crate::encode_decode::Reg,
+            pub rd: crate::Reg,
+            pub rs1: crate::Reg,
+            pub rs2: crate::Reg,
         }
 
         impl $name {
-            pub fn new(
-                rd: crate::encode_decode::Reg,
-                rs1: crate::encode_decode::Reg,
-                rs2: crate::encode_decode::Reg,
-            ) -> Self {
+            pub fn new(rd: crate::Reg, rs1: crate::Reg, rs2: crate::Reg) -> Self {
                 assert!(
                     rd < 32,
                     "{}: register x{rd} is out of range",
@@ -101,17 +97,13 @@ macro_rules! i_imm_inst {
     ($name:ident $(,)?) => {
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub struct $name {
-            pub rd: crate::encode_decode::Reg,
-            pub rs1: crate::encode_decode::Reg,
+            pub rd: crate::Reg,
+            pub rs1: crate::Reg,
             pub imm: i32,
         }
 
         impl $name {
-            pub fn new(
-                rd: crate::encode_decode::Reg,
-                rs1: crate::encode_decode::Reg,
-                imm: i32,
-            ) -> Self {
+            pub fn new(rd: crate::Reg, rs1: crate::Reg, imm: i32) -> Self {
                 assert!(
                     rd < 32,
                     "{}: register x{rd} is out of range",
@@ -177,19 +169,15 @@ macro_rules! i_load_inst {
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub struct $name {
             /// Destination register.
-            pub rd: crate::encode_decode::Reg,
+            pub rd: crate::Reg,
             /// Base address register.
-            pub base: crate::encode_decode::Reg,
+            pub base: crate::Reg,
             /// Byte offset added to `base`.
             pub offset: i32,
         }
 
         impl $name {
-            pub fn new(
-                rd: crate::encode_decode::Reg,
-                base: crate::encode_decode::Reg,
-                offset: i32,
-            ) -> Self {
+            pub fn new(rd: crate::Reg, base: crate::Reg, offset: i32) -> Self {
                 assert!(
                     rd < 32,
                     "{}: register x{rd} is out of range",
@@ -255,19 +243,15 @@ macro_rules! s_inst {
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub struct $name {
             /// Base address register.
-            pub base: crate::encode_decode::Reg,
+            pub base: crate::Reg,
             /// Source data register.
-            pub src: crate::encode_decode::Reg,
+            pub src: crate::Reg,
             /// Byte offset added to `base`.
             pub offset: i32,
         }
 
         impl $name {
-            pub fn new(
-                base: crate::encode_decode::Reg,
-                src: crate::encode_decode::Reg,
-                offset: i32,
-            ) -> Self {
+            pub fn new(base: crate::Reg, src: crate::Reg, offset: i32) -> Self {
                 assert!(
                     base < 32,
                     "{}: register x{base} is out of range",
@@ -332,18 +316,14 @@ macro_rules! b_inst {
     ($name:ident $(,)?) => {
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub struct $name {
-            pub rs1: crate::encode_decode::Reg,
-            pub rs2: crate::encode_decode::Reg,
+            pub rs1: crate::Reg,
+            pub rs2: crate::Reg,
             /// PC-relative byte offset. Must be even, in `[-4096, +4094]`.
             pub offset: i32,
         }
 
         impl $name {
-            pub fn new(
-                rs1: crate::encode_decode::Reg,
-                rs2: crate::encode_decode::Reg,
-                offset: i32,
-            ) -> Self {
+            pub fn new(rs1: crate::Reg, rs2: crate::Reg, offset: i32) -> Self {
                 assert!(
                     rs1 < 32,
                     "{}: register x{rs1} is out of range",
@@ -416,14 +396,14 @@ macro_rules! u_inst {
     ($name:ident $(,)?) => {
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub struct $name {
-            pub rd: crate::encode_decode::Reg,
+            pub rd: crate::Reg,
             /// Full 32-bit value whose upper 20 bits are the immediate.
             /// Lower 12 bits should be zero; they are masked during encode.
             pub imm: i32,
         }
 
         impl $name {
-            pub fn new(rd: crate::encode_decode::Reg, imm: i32) -> Self {
+            pub fn new(rd: crate::Reg, imm: i32) -> Self {
                 assert!(
                     rd < 32,
                     "{}: register x{rd} is out of range",
@@ -478,13 +458,13 @@ macro_rules! j_inst {
     ($name:ident $(,)?) => {
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub struct $name {
-            pub rd: crate::encode_decode::Reg,
+            pub rd: crate::Reg,
             /// PC-relative byte offset. Must be even, in `[-1048576, +1048574]`.
             pub offset: i32,
         }
 
         impl $name {
-            pub fn new(rd: crate::encode_decode::Reg, offset: i32) -> Self {
+            pub fn new(rd: crate::Reg, offset: i32) -> Self {
                 assert!(
                     rd < 32,
                     "{}: register x{rd} is out of range",

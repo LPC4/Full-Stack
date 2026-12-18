@@ -8,6 +8,20 @@ const STDLIB_BUILD: &str = include_str!(concat!(
 /// The stdlib as (`module_name`, source) tuples for `mode`. Modules stay separate so
 /// each one yields its own `.ir`, `.s` and `.o` instead of one concatenated bundle.
 pub fn get_stdlib_modules_for_mode(mode: TargetMode) -> Vec<(&'static str, &'static str)> {
+    use std::sync::OnceLock;
+    type Modules = Vec<(&'static str, &'static str)>;
+    static HOSTED: OnceLock<Modules> = OnceLock::new();
+    static FREESTANDING: OnceLock<Modules> = OnceLock::new();
+    static KERNEL: OnceLock<Modules> = OnceLock::new();
+    let cache = match mode {
+        TargetMode::Hosted => &HOSTED,
+        TargetMode::Freestanding => &FREESTANDING,
+        TargetMode::Kernel => &KERNEL,
+    };
+    cache.get_or_init(|| load_stdlib_modules(mode)).clone()
+}
+
+fn load_stdlib_modules(mode: TargetMode) -> Vec<(&'static str, &'static str)> {
     let manifest = fs_utils::build_manifest::parse(STDLIB_BUILD).expect("parse stdlib.build");
     let groups: &[&str] = match mode {
         TargetMode::Hosted => &["hosted_platform", "common", "hosted"],

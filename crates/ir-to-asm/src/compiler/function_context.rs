@@ -1,6 +1,6 @@
 use super::{frame_context::FrameContext, reg_name};
-use asm_to_binary::encode_decode::Reg;
-use hll_to_ir::{IrFunction, IrLabel, IrRegister, IrType};
+use asm_to_binary::Reg;
+use hll_ir::{IrFunction, IrLabel, IrRegister, IrType};
 use std::collections::{HashMap, HashSet};
 
 // RISC-V register numbers used in prologue/epilogue.

@@ -1,5 +1,5 @@
 use super::{data_section::DataSection, function_context::Rv64Backend, reg_name};
-use asm_to_binary::encode_decode::Reg;
+use asm_to_binary::Reg;
 use asm_to_binary::real::RealInstruction;
 use asm_to_binary::riscv::rv64fd::{
     Fadd, FaddD, Fdiv, FdivD, FeqD, FeqS, Fld, FleqD, FleqS, FltD, FltS, Flw, Fmul, FmulD, FmvDX,
@@ -11,7 +11,7 @@ use asm_to_binary::riscv::rv64i::{
 };
 use asm_to_binary::riscv::rv64m::{Div, Divu, Mul, Rem, Remu};
 use asm_to_binary::rv_instruction::RvInstruction;
-use hll_to_ir::IrType;
+use hll_ir::IrType;
 
 const ZERO: Reg = 0;
 const SP: Reg = 2;
@@ -515,12 +515,12 @@ impl AssemblyEmitter {
     // Move `rs` into `rd`, normalizing to the type's width.
     pub fn emit_move_typed(&mut self, rd: Reg, rs: Reg, ty: &IrType) {
         match ty {
-            IrType::Integer(hll_to_ir::IntWidth::I32) => self.emit_addiw(rd, rs, 0),
-            IrType::Integer(hll_to_ir::IntWidth::I16) => {
+            IrType::Integer(hll_ir::IntWidth::I32) => self.emit_addiw(rd, rs, 0),
+            IrType::Integer(hll_ir::IntWidth::I16) => {
                 self.emit_slli(rd, rs, 48);
                 self.emit_srai(rd, rd, 48);
             }
-            IrType::Integer(hll_to_ir::IntWidth::I8 | hll_to_ir::IntWidth::I1) => {
+            IrType::Integer(hll_ir::IntWidth::I8 | hll_ir::IntWidth::I1) => {
                 self.emit_slli(rd, rs, 56);
                 self.emit_srai(rd, rd, 56);
             }
@@ -531,12 +531,12 @@ impl AssemblyEmitter {
     // Sign-extend `rd` in place to the type's width (no-op for 64-bit types).
     pub fn emit_normalize_width(&mut self, rd: Reg, ty: &IrType) {
         match ty {
-            IrType::Integer(hll_to_ir::IntWidth::I32) => self.emit_addiw(rd, rd, 0),
-            IrType::Integer(hll_to_ir::IntWidth::I16) => {
+            IrType::Integer(hll_ir::IntWidth::I32) => self.emit_addiw(rd, rd, 0),
+            IrType::Integer(hll_ir::IntWidth::I16) => {
                 self.emit_slli(rd, rd, 48);
                 self.emit_srai(rd, rd, 48);
             }
-            IrType::Integer(hll_to_ir::IntWidth::I8 | hll_to_ir::IntWidth::I1) => {
+            IrType::Integer(hll_ir::IntWidth::I8 | hll_ir::IntWidth::I1) => {
                 self.emit_slli(rd, rd, 56);
                 self.emit_srai(rd, rd, 56);
             }
@@ -549,16 +549,16 @@ impl AssemblyEmitter {
         let (addr_reg, offset) = self.legalize_memory_offset(addr_reg, offset, &[]);
         match ty {
             IrType::Integer(w) => match w {
-                hll_to_ir::IntWidth::I1 | hll_to_ir::IntWidth::I8 => {
+                hll_ir::IntWidth::I1 | hll_ir::IntWidth::I8 => {
                     self.emit_inst(RealInstruction::Lb(Lb::new(rd, addr_reg, offset)));
                 }
-                hll_to_ir::IntWidth::I16 => {
+                hll_ir::IntWidth::I16 => {
                     self.emit_inst(RealInstruction::Lh(Lh::new(rd, addr_reg, offset)));
                 }
-                hll_to_ir::IntWidth::I32 => {
+                hll_ir::IntWidth::I32 => {
                     self.emit_inst(RealInstruction::Lw(Lw::new(rd, addr_reg, offset)));
                 }
-                hll_to_ir::IntWidth::I64 => {
+                hll_ir::IntWidth::I64 => {
                     self.emit_inst(RealInstruction::Ld(Ld::new(rd, addr_reg, offset)));
                 }
             },
@@ -573,16 +573,16 @@ impl AssemblyEmitter {
         let (base, offset) = self.legalize_memory_offset(SP, slot as i32, &[]);
         match ty {
             IrType::Integer(w) => match w {
-                hll_to_ir::IntWidth::I1 | hll_to_ir::IntWidth::I8 => {
+                hll_ir::IntWidth::I1 | hll_ir::IntWidth::I8 => {
                     self.emit_lb(rd, base, offset);
                 }
-                hll_to_ir::IntWidth::I16 => self.emit_lh(rd, base, offset),
-                hll_to_ir::IntWidth::I32 => self.emit_lw(rd, base, offset),
-                hll_to_ir::IntWidth::I64 => self.emit_ld(rd, base, offset),
+                hll_ir::IntWidth::I16 => self.emit_lh(rd, base, offset),
+                hll_ir::IntWidth::I32 => self.emit_lw(rd, base, offset),
+                hll_ir::IntWidth::I64 => self.emit_ld(rd, base, offset),
             },
             IrType::Float(w) => match w {
-                hll_to_ir::FloatWidth::F32 => self.emit_flw(rd, base, offset),
-                hll_to_ir::FloatWidth::F64 => self.emit_fld(rd, base, offset),
+                hll_ir::FloatWidth::F32 => self.emit_flw(rd, base, offset),
+                hll_ir::FloatWidth::F64 => self.emit_fld(rd, base, offset),
             },
             IrType::Pointer(_) | IrType::Named(_) => self.emit_ld(rd, base, offset),
             _ => self.emit_ld(rd, base, offset),
@@ -594,24 +594,24 @@ impl AssemblyEmitter {
         let (addr_reg, offset) = self.legalize_memory_offset(addr_reg, offset, &[tmp]);
         match ty {
             IrType::Integer(w) => match w {
-                hll_to_ir::IntWidth::I1 | hll_to_ir::IntWidth::I8 => {
+                hll_ir::IntWidth::I1 | hll_ir::IntWidth::I8 => {
                     self.emit_inst(RealInstruction::Lb(Lb::new(tmp, addr_reg, offset)));
                 }
-                hll_to_ir::IntWidth::I16 => {
+                hll_ir::IntWidth::I16 => {
                     self.emit_inst(RealInstruction::Lh(Lh::new(tmp, addr_reg, offset)));
                 }
-                hll_to_ir::IntWidth::I32 => {
+                hll_ir::IntWidth::I32 => {
                     self.emit_inst(RealInstruction::Lw(Lw::new(tmp, addr_reg, offset)));
                 }
-                hll_to_ir::IntWidth::I64 => {
+                hll_ir::IntWidth::I64 => {
                     self.emit_inst(RealInstruction::Ld(Ld::new(tmp, addr_reg, offset)));
                 }
             },
             IrType::Float(w) => match w {
-                hll_to_ir::FloatWidth::F32 => {
+                hll_ir::FloatWidth::F32 => {
                     self.emit_inst(RealInstruction::Flw(Flw::new(tmp, addr_reg, offset)));
                 }
-                hll_to_ir::FloatWidth::F64 => {
+                hll_ir::FloatWidth::F64 => {
                     self.emit_inst(RealInstruction::Fld(Fld::new(tmp, addr_reg, offset)));
                 }
             },
@@ -634,24 +634,24 @@ impl AssemblyEmitter {
         let (addr_reg, offset) = self.legalize_memory_offset(addr_reg, offset, forbidden);
         match ty {
             IrType::Integer(w) => match w {
-                hll_to_ir::IntWidth::I1 | hll_to_ir::IntWidth::I8 => {
+                hll_ir::IntWidth::I1 | hll_ir::IntWidth::I8 => {
                     self.emit_inst(RealInstruction::Sb(Sb::new(addr_reg, val_reg, offset)));
                 }
-                hll_to_ir::IntWidth::I16 => {
+                hll_ir::IntWidth::I16 => {
                     self.emit_inst(RealInstruction::Sh(Sh::new(addr_reg, val_reg, offset)));
                 }
-                hll_to_ir::IntWidth::I32 => {
+                hll_ir::IntWidth::I32 => {
                     self.emit_inst(RealInstruction::Sw(Sw::new(addr_reg, val_reg, offset)));
                 }
-                hll_to_ir::IntWidth::I64 => {
+                hll_ir::IntWidth::I64 => {
                     self.emit_inst(RealInstruction::Sd(Sd::new(addr_reg, val_reg, offset)));
                 }
             },
             IrType::Float(w) => match w {
-                hll_to_ir::FloatWidth::F32 => {
+                hll_ir::FloatWidth::F32 => {
                     self.emit_inst(RealInstruction::Fsw(Fsw::new(addr_reg, val_reg, offset)));
                 }
-                hll_to_ir::FloatWidth::F64 => {
+                hll_ir::FloatWidth::F64 => {
                     self.emit_inst(RealInstruction::Fsd(Fsd::new(addr_reg, val_reg, offset)));
                 }
             },
@@ -690,9 +690,9 @@ impl AssemblyEmitter {
 
     fn chunk_int_ty(width: usize) -> IrType {
         match width {
-            8 => IrType::Integer(hll_to_ir::IntWidth::I64),
-            4 => IrType::Integer(hll_to_ir::IntWidth::I32),
-            _ => IrType::Integer(hll_to_ir::IntWidth::I8),
+            8 => IrType::Integer(hll_ir::IntWidth::I64),
+            4 => IrType::Integer(hll_ir::IntWidth::I32),
+            _ => IrType::Integer(hll_ir::IntWidth::I8),
         }
     }
 
@@ -835,7 +835,7 @@ mod tests {
     use super::AssemblyEmitter;
     use asm_to_binary::real::RealInstruction;
     use asm_to_binary::rv_instruction::RvInstruction;
-    use hll_to_ir::{IntWidth, IrType};
+    use hll_ir::{IntWidth, IrType};
 
     fn real_insns_for_li(imm: i64) -> Vec<RealInstruction> {
         let mut emitter = AssemblyEmitter::new();

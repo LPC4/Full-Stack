@@ -5,8 +5,8 @@
 
 use super::function_context::FunctionContext;
 use super::slot_coloring;
-use asm_to_binary::encode_decode::Reg;
-use hll_to_ir::{IrFunction, IrInstruction, IrRegister, IrType};
+use asm_to_binary::Reg;
+use hll_ir::{IrFunction, IrInstruction, IrRegister, IrType};
 use std::collections::{HashMap, HashSet};
 
 const ALLOCATABLE: [Reg; 10] = [18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
@@ -38,7 +38,7 @@ pub fn allocate_registers(
             if let IrInstruction::Phi { dest, incoming, .. } = inst {
                 phi_regs.insert(dest.clone());
                 for (value, _) in incoming {
-                    if let hll_to_ir::IrValue::Register(r) = value {
+                    if let hll_ir::IrValue::Register(r) = value {
                         phi_regs.insert(r.clone());
                     }
                 }
@@ -132,7 +132,7 @@ fn count_uses(func: &IrFunction) -> HashMap<IrRegister, usize> {
 mod tests {
     use super::*;
     use crate::compiler::stack_slots::assign_stack_slots;
-    use hll_to_ir::{FloatWidth, IntWidth, IrBlock, IrMathOp, IrTerminator, IrValue};
+    use hll_ir::{FloatWidth, IntWidth, IrBlock, IrMathOp, IrTerminator, IrValue};
     use std::collections::HashMap as StdHashMap;
 
     fn i64_ty() -> IrType {
@@ -197,7 +197,7 @@ mod tests {
         let mut block = IrBlock::new("entry");
         block.push_instruction(lit_math("a", 1, 2));
         block.push_instruction(IrInstruction::InlineAsm {
-            ops: vec![hll_to_ir::IrAsmOp::Raw("nop".to_owned())],
+            ops: vec![hll_ir::IrAsmOp::Raw("nop".to_owned())],
         });
         block.set_terminator(IrTerminator::Return(Some(IrValue::Register(reg("a")))));
         func.push_block(block);

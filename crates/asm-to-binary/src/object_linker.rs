@@ -66,6 +66,7 @@ impl ObjectLinker {
             kind: SectionKind,
             bytes: Vec<u8>,
             mod_starts: HashMap<usize, u64>,
+            alignment: usize,
         }
 
         let mut merged_secs: Vec<MergedSec> = Vec::new();
@@ -82,9 +83,30 @@ impl ObjectLinker {
             let mut mod_starts: HashMap<usize, u64> = HashMap::new();
             let kind_name = kind.name().to_owned();
 
+            let alignment = contribs.iter().try_fold(1usize, |alignment, c| {
+                crate::assembler::layout::combine_alignment(alignment, c.sec.alignment)
+                    .map_err(|error| LinkerError::new(error.message))
+            })?;
+            let aligned_base =
+                crate::assembler::layout::checked_align_up(running_abs, alignment as u64)
+                    .map_err(|error| LinkerError::new(error.message))?;
+            if let Some(previous) = merged_secs.last_mut() {
+                previous.bytes.resize(
+                    previous.bytes.len() + (aligned_base - running_abs) as usize,
+                    0,
+                );
+            }
+            running_abs = aligned_base;
+
             output_bases_by_kind.insert(kind_name.clone(), running_abs);
 
             for c in contribs {
+                let aligned = crate::assembler::layout::checked_align_up(
+                    merged_bytes.len() as u64,
+                    c.sec.alignment as u64,
+                )
+                .map_err(|error| LinkerError::new(error.message))?;
+                merged_bytes.resize(aligned as usize, 0);
                 let start_in_merged = merged_bytes.len() as u64;
                 mod_starts.insert(c.module_idx, start_in_merged);
                 contrib_base.insert(
@@ -102,6 +124,7 @@ impl ObjectLinker {
                 kind: (*kind).clone(),
                 bytes: merged_bytes,
                 mod_starts,
+                alignment,
             });
         }
 
@@ -316,6 +339,7 @@ impl ObjectLinker {
                 bytes: ms.bytes,
                 symbols: Vec::new(),
                 globals: Vec::new(),
+                alignment: ms.alignment,
             })
             .collect();
 
