@@ -1,4 +1,4 @@
-const CACHE_NAME = "full-stack-pwa-v5";
+const CACHE_NAME = "full-stack-pwa-v6";
 
 const APP_SHELL = [
     "./",

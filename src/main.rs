@@ -16,8 +16,11 @@ fn main() -> eframe::Result {
         .format_timestamp(None)
         .init();
 
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/icon.png"))
+        .expect("embedded IDE icon must be a valid PNG");
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(icon)
             .with_inner_size([1100.0, 860.0])
             .with_min_inner_size([900.0, 680.0]),
         ..Default::default()
