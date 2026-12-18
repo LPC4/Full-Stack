@@ -1,11 +1,10 @@
 # Guide figures
 
 Teaching figures use editable Excalidraw scenes and committed light/navy SVG exports.
-All 48 editable drawings live in `scenes/`, with one light and one navy master per figure.
-The original hand-drawn references are `scenes/load_store_data_flow.excalidraw` and
-`scenes/the_stack_and_the_heap.excalidraw`. The other figures share their handwritten labels,
-colored hatching, square storage shapes, and outlined triangle arrowheads. Gaps retain their
-two dashed sides. There are no separate collection copies to sync.
+All 48 drawings live in `scenes/`, with one light and one navy master per figure.
+Use `scenes/load_store_data_flow.excalidraw` for instruction labels and
+`scenes/the_stack_and_the_heap.excalidraw` for memory layouts. Handwritten headings introduce
+the idea. Monospace labels show exactly what to type or read back in the debugger.
 
 See [_FIGURE_SPECIFICATION.md](_FIGURE_SPECIFICATION.md) for drawing conventions, export
 settings, light/navy colors, exact dimensions, page placement, and acceptance checks.

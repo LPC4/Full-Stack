@@ -124,7 +124,7 @@ ld t5, 0(t4)    # t5 = memory at t4 + 0    "load doubleword": read 8 bytes from 
 sd t5, 8(sp)    # memory at sp + 8 = t5    "store doubleword": write 8 bytes to memory
 ```
 
-![Loads move data from RAM into registers; stores move it back.](figures/load_store_data_flow.svg)
+![The load copies eight bytes from the address in t4 into t5. The store copies t5 to the address sp + 8.](figures/load_store_data_flow.svg)
 
 One thing to know before reading real assembly: the 32 registers have nicknames that hint at how
 they're used. `t0`-`t6` are temporaries, `a0`-`a7` hold function arguments, and `sp` is the stack
@@ -500,7 +500,7 @@ max_a:
 	ret                 # jump back to the address in ra (ret = jalr x0, ra, 0)
 ```
 
-![`jal` transfers control to the function, `ret` returns to the saved address.](figures/function_call_and_return.svg)
+![The first call to max saves the address of li a1, 3 in ra. The function returns there with 12 in a0.](figures/function_call_and_return.svg)
 
 The dashed arrow marks the address saved in `ra`. Execution reaches that instruction when
 the function returns.
@@ -761,20 +761,14 @@ off. What those 64 bits mean is not stored anywhere. Read them as an unsigned in
 from 0 to 18,446,744,073,709,551,615. Read the exact same bits as a signed integer and they run from
 -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807.
 
-Take this bit pattern, written most-significant byte first (this is numeral order, not a memory
-dump):
+Read the eight bytes below from left to right, starting with the most significant byte.
 
-![The same bit pattern read as ASCII bytes, an unsigned integer, and a 64-bit float](figures/bit_representations.svg)
+![The bytes 48 65 6C 6C 6F 2C 20 77 spell "Hello, w" in ASCII, represent the unsigned integer 5216694956356018295, or encode approximately 5.83204 times 10 to the power 40 as a double.](figures/bit_representations.svg)
 
-The bytes above are in numeral order, most significant first, rather than a memory dump. A
-little-endian load of the string would produce a different numeric bit pattern.
-
-All three are correct. The bytes spell part of a string we're going to print in a moment. A
-little-endian load of that string in increasing memory-address order would reverse their
-significance and produce a different numeric value. If you interpret the illustrated bits as a
-floating-point value, a floating-point instruction will happily tell you they're a number with
-forty-one digits in front of the decimal point, and it isn't wrong. Nothing in either register says
-"this is text".
+The first byte, `0x48`, is the ASCII code for `H`. In the integer above it contributes the
+most significant eight bits. If you put the string in memory starting with `H` and load it with
+`ld` on this little-endian machine, `0x48` ends up in the *least* significant eight bits instead.
+Try reading the hex pairs from right to left to see the value the debugger would show.
 
 That's why `add` and `fadd` are separate instructions using different register files, why `ld` and
 `lb` load different amounts of data, and why there are signed and unsigned comparisons. A register

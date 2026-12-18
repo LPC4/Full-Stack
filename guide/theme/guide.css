@@ -436,6 +436,15 @@ pre.code.wrapped .ln {
   overflow-x: auto;
   overscroll-behavior-x: contain;
 }
+@media screen {
+  .figure-viewport {
+    background:
+      linear-gradient(to right, var(--figure-bg) 50%, transparent) left / 32px 100% no-repeat local,
+      linear-gradient(to left, var(--figure-bg) 50%, transparent) right / 32px 100% no-repeat local,
+      linear-gradient(to right, var(--border), transparent) left / 12px 100% no-repeat scroll,
+      linear-gradient(to left, var(--border), transparent) right / 12px 100% no-repeat scroll;
+  }
+}
 .figure-viewport > [role="img"] {
   width: max-content;
   min-width: 100%;
