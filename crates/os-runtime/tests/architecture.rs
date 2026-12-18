@@ -261,6 +261,7 @@ fn guide_modules_have_approved_exports() {
             "tasks_build_empty",
             "tasks_current",
             "tasks_current_root",
+            "tasks_discard",
             "tasks_enqueue",
             "tasks_exit_current",
             "tasks_has_children",

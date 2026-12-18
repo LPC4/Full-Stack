@@ -8,6 +8,7 @@ pages   := import("kernel/mm/physical_pages.hll")
 address_space := import("kernel/mm/address_space.hll")
 runtime := import("runtime")
 klog    := import("klog")
+alloc   := import("alloc")
 
 ; --- State ---
 
@@ -37,7 +38,8 @@ export process_create: (entry_pc: u64) -> layout.Pcb* {
 }
 
 export process_alloc: () -> layout.Pcb* {
-    pcb: layout.Pcb* = heap.alloc_bytes(size_of<layout.Pcb>()) as layout.Pcb*
+    pcb: layout.Pcb* = alloc.malloc(size_of<layout.Pcb>()) as layout.Pcb*
+    if pcb == null { return null }
     mem.set(pcb as u8*, 0, size_of<layout.Pcb>())
     pcb.pid = process_bookkeeping.next_pid
     process_bookkeeping.next_pid = process_bookkeeping.next_pid + 1
@@ -45,33 +47,42 @@ export process_alloc: () -> layout.Pcb* {
     return pcb
 }
 
+export process_destroy: (pcb: layout.Pcb*) {
+    if pcb == null { return }
+    address_space.destroy(pcb.page_root)
+    pcb.page_root = 0
+    heap.free(pcb as u8*)
+}
+
 ; --- Implementation ---
 
 process_create_at: (entry_pc: u64, stack_top: u64) -> layout.Pcb* {
-    pcb: layout.Pcb* = heap.alloc_bytes(size_of<layout.Pcb>()) as layout.Pcb*
-    mem.set(pcb as u8*, 0, size_of<layout.Pcb>())
-
-    pcb.pid = process_bookkeeping.next_pid
-    process_bookkeeping.next_pid = process_bookkeeping.next_pid + 1
-    pcb.state = PROC_READY
+    pcb: layout.Pcb* = process_alloc()
+    if pcb == null { return null }
 
     root_pa: u64 = address_space.create()
     pcb.page_root = root_pa
+    if root_pa == 0 {
+        heap.free(pcb as u8*)
+        return null
+    }
 
     stack_pages:  u64 = 4
     last_page_pa: u64 = 0
     for sp_i in 0..stack_pages {
         page_pa: u8* = pages.alloc()
         if page_pa == null {
-            runtime.panic("process_create: out of memory for user stack".ptr)
+            process_destroy(pcb)
+            return null
         }
         page_va: u64 = stack_top - (sp_i + 1) * 0x1000
-        address_space.map(
-            root_pa,
-            page_va,
-            page_pa as u64,
-            config.PTE_READ + config.PTE_WRITE + config.PTE_USER,
-        )
+        mem.set(page_pa, 0, 4096)
+        if address_space.try_map(root_pa, page_va, page_pa as u64,
+            config.PTE_READ + config.PTE_WRITE + config.PTE_USER) == 0 {
+            pages.free(page_pa)
+            process_destroy(pcb)
+            return null
+        }
         last_page_pa = page_pa as u64
     }
     pcb.user_stack_pa = last_page_pa

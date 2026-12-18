@@ -34,6 +34,10 @@ export tasks_build_empty: () -> layout.Pcb* {
     return process.alloc()
 }
 
+export tasks_discard: (pcb: layout.Pcb*) {
+    process.destroy(pcb)
+}
+
 export tasks_enqueue: (pcb: layout.Pcb*) {
     scheduler.add(pcb)
 }
@@ -92,7 +96,7 @@ export tasks_exit_current: (code: u64) -> layout.SysAction {
         system.shutdown(code as i64)
     }
 
-    release_resources(current, true)
+    release_resources(current)
     current.exit_code = code
     scheduler.make_zombie(current)
     return ExitSchedule
@@ -104,19 +108,17 @@ kill_ready: (target: u64, by_parent: bool) -> u64 {
     match scheduler.remove_ready(target, by_parent) {
         Some(task) -> {
             task.state = PROC_EXITED
-            release_resources(task, false)
+            release_resources(task)
+            process.destroy(task)
             return 1
         }
         None -> { return 0 }
     }
 }
 
-release_resources: (task: layout.Pcb*, normal_exit: bool) {
-    ; Kill retains the existing descriptor leak and does not create a zombie.
-    if normal_exit {
-        close_redirect(task.stdout_fd)
-        close_redirect(task.stdin_fd)
-    }
+release_resources: (task: layout.Pcb*) {
+    close_redirect(task.stdout_fd)
+    if task.stdin_fd != task.stdout_fd { close_redirect(task.stdin_fd) }
     framebuffer.release(task)
 }
 

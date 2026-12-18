@@ -439,7 +439,12 @@ Offset  Size  Field
 40      8     p_memsz  virtual footprint incl. BSS (zero-filled beyond filesz)
 ```
 
-`exec` validates the ELF magic, then walks each `PT_LOAD`: it maps `p_memsz` bytes
+`exec` checks the ELF64 header, program header table and file bounds before loading.
+Each nonempty `PT_LOAD` must start on a page boundary and fit in
+[`0x4000_0000`, `0x6000_0000`) without overlapping the framebuffer mapping (7.5).
+Empty load segments are rejected. The four-byte-aligned entry must lie in a loaded segment.
+
+For each segment, `exec` maps `p_memsz` bytes
 at `p_vaddr` (R+W+X+U), copies `[0, p_filesz)` from `p_offset`, and zeroes the rest
 (BSS), then jumps `e_entry`. Convention: `.elf` for executables, `.bin` for raw
 flat exports. The shell's `run` pre-checks the magic and reports `not an

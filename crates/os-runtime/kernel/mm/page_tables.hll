@@ -16,12 +16,34 @@ export page_tables_alloc_root: () -> u64 {
 }
 
 export page_tables_map: (root: u64, virtual: u64, physical: u64, flags: u64) {
-    assert_canonical(virtual)
+    if page_tables_try_map(root, virtual, physical, flags) == 0 {
+        runtime.panic("invalid mapping or page-table allocation failed".ptr)
+    }
+}
+
+export page_tables_try_map: (root: u64, virtual: u64, physical: u64, flags: u64) -> u64 {
+    if root == 0 or virtual % PAGE_SIZE != 0 or physical % PAGE_SIZE != 0 {
+        return 0
+    }
+    upper: u64 = virtual >> 39
+    sign: u64 = (virtual >> 38) & 1
+    if (sign == 0 and upper != 0) or (sign != 0 and upper != 0x1FFFFFF) {
+        return 0
+    }
     level2: u64* = root as u64*
     level1: u64* = walk_or_alloc(level2, (virtual >> 30) & 0x1FF)
+    if level1 == null { return 0 }
     level0: u64* = walk_or_alloc(level1, (virtual >> 21) & 0x1FF)
+    if level0 == null { return 0 }
     index: u64 = (virtual >> 12) & 0x1FF
-    level0[index] = ((physical >> 12) << 10) + flags + config.PTE_VALID
+    mapping: u64 = ((physical >> 12) << 10) + flags + config.PTE_VALID
+    if (level0[index] & config.PTE_VALID) != 0 {
+        ; Hardware may have set accessed/dirty bits since an identical device mapping.
+        if (level0[index] & 0xFFFFFFFFFFFFFF3F) == (mapping & 0xFFFFFFFFFFFFFF3F) { return 1 }
+        return 0
+    }
+    level0[index] = mapping
+    return 1
 }
 
 export page_tables_map_superpage: (root: u64, virtual: u64, physical: u64, flags: u64) {
@@ -72,7 +94,7 @@ export page_tables_validate_user: (root: u64, address: u64, len: u64, write: i64
 alloc_table: () -> u64* {
     page: u8* = pages.alloc()
     if page == null {
-        runtime.panic("page-table allocation failed".ptr)
+        return null
     }
     mem.set(page, 0, PAGE_SIZE)
     return page as u64*
@@ -81,9 +103,11 @@ alloc_table: () -> u64* {
 walk_or_alloc: (table: u64*, index: u64) -> u64* {
     entry: u64 = table[index]
     if (entry & config.PTE_VALID) != 0 {
+        if !is_branch(entry) { return null }
         return pte_address(entry)
     }
     next: u64* = alloc_table()
+    if next == null { return null }
     table[index] = (((next as u64) >> 12) << 10) + config.PTE_VALID
     return next
 }

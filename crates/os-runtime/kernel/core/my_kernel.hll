@@ -171,6 +171,7 @@ spawn_user_process: () -> bool {
     klog.int("[ PROC ] pages to map".ptr, page_count as i64)
 
     pcb: layout.Pcb* = tasks.build(image.entry)
+    if pcb == null { system.shutdown(1) }
 
     for i in 0..page_count {
         dst_page: u8* = pages.alloc()

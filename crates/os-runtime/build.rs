@@ -30,10 +30,11 @@ fn main() {
 }
 
 fn watch_dir(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
+    let entries =
+        fs::read_dir(dir).unwrap_or_else(|error| panic!("read {}: {error}", dir.display()));
+    for entry in entries {
+        let entry =
+            entry.unwrap_or_else(|error| panic!("read entry in {}: {error}", dir.display()));
         let path = entry.path();
         if path.is_dir() {
             watch_dir(&path);
@@ -44,10 +45,11 @@ fn watch_dir(dir: &Path) {
 }
 
 fn collect_sources(dir: &Path, manifest_dir: &Path, out: &mut Vec<Source>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
+    let entries =
+        fs::read_dir(dir).unwrap_or_else(|error| panic!("read {}: {error}", dir.display()));
+    for entry in entries {
+        let entry =
+            entry.unwrap_or_else(|error| panic!("read entry in {}: {error}", dir.display()));
         let path = entry.path();
         if path.is_dir() {
             collect_sources(&path, manifest_dir, out);
@@ -66,10 +68,11 @@ fn collect_sources(dir: &Path, manifest_dir: &Path, out: &mut Vec<Source>) {
 // Keys every source (.hll, .s, .build) by crate-relative forward-slash path so
 // demo workspaces can be materialized on disk.
 fn collect_tree(dir: &Path, manifest_dir: &Path, out: &mut Vec<Source>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
+    let entries =
+        fs::read_dir(dir).unwrap_or_else(|error| panic!("read {}: {error}", dir.display()));
+    for entry in entries {
+        let entry =
+            entry.unwrap_or_else(|error| panic!("read entry in {}: {error}", dir.display()));
         let path = entry.path();
         if path.is_dir() {
             collect_tree(&path, manifest_dir, out);

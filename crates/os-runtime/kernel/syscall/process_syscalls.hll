@@ -84,10 +84,14 @@ export process_syscalls_fork: (frame: layout.TrapFrame*) -> layout.SysAction {
     }
 
     child: layout.Pcb* = tasks.build_empty()
+    if child == null { return fail(frame) }
     child.page_root = address_space.create()
     child.parent_pid = parent.pid
     child.heap_brk = parent.heap_brk
-    address_space.copy_user(parent.page_root, child.page_root)
+    if child.page_root == 0 or address_space.copy_user(parent.page_root, child.page_root) == 0 {
+        tasks.discard(child)
+        return fail(frame)
+    }
 
     child_frame: layout.TrapFrame* = &child.frame
     mem.copy(child_frame as u8*, frame as u8*, TF_BYTES)
@@ -108,6 +112,7 @@ export process_syscalls_wait: (frame: layout.TrapFrame*) -> layout.SysAction {
     child: layout.Pcb* = tasks.reap_child(parent.pid)
     if child != null {
         frame.x10 = child.exit_code
+        tasks.discard(child)
         return Continue
     }
     if tasks.has_children(parent.pid) == 1 {
@@ -129,6 +134,7 @@ export process_syscalls_wait_pid: (frame: layout.TrapFrame*) -> layout.SysAction
     child: layout.Pcb* = tasks.reap_pid(target)
     if child != null {
         frame.x10 = child.exit_code
+        tasks.discard(child)
         return Continue
     }
     if tasks.pid_alive(target) == 1 {
@@ -188,6 +194,7 @@ spawn_process: (options: ExecOptions) -> i64 {
     }
 
     pcb: layout.Pcb* = tasks.build(entry)
+    if pcb == null { return -1 as i64 }
     pcb.parent_pid = parent_pid
     if options.out_fd >= 2 {
         pcb.stdout_fd = options.out_fd as u64
@@ -198,19 +205,27 @@ spawn_process: (options: ExecOptions) -> i64 {
 
     argument_page: u8* = pages.alloc()
     if argument_page == null {
+        tasks.discard(pcb)
         return -1 as i64
     }
     mem.set(argument_page, 0, 4096)
     if options.arg_len != 0 {
         mem.copy(argument_page, argument, options.arg_len)
     }
-    address_space.map(pcb.page_root, USER_ARG_BASE, argument_page as u64, USER_ARG_FLAGS)
+    if address_space.try_map(pcb.page_root, USER_ARG_BASE, argument_page as u64, USER_ARG_FLAGS) == 0 {
+        pages.free(argument_page)
+        tasks.discard(pcb)
+        return -1 as i64
+    }
     pcb.frame.x10 = USER_ARG_BASE
     pcb.frame.x11 = options.arg_len
 
     match elf_loader.load(pcb.page_root, fd, header) {
         Ok(_) -> {}
-        Err(_) -> { return -1 as i64 }
+        Err(_) -> {
+            tasks.discard(pcb)
+            return -1 as i64
+        }
     }
     tasks.enqueue(pcb)
     return pcb.pid as i64

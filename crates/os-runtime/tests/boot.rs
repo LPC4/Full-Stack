@@ -336,6 +336,133 @@ kmain: () {
 }
 
 #[test]
+fn failed_address_space_copy_and_process_discard_reclaim_owned_pages() {
+    let (uart, exit) = run_kernel_hll(
+        r#"
+pages := import("kernel/mm/physical_pages.hll")
+spaces := import("kernel/mm/address_space.hll")
+process := import("kernel/sched/process.hll")
+system := import("kernel/arch/riscv64/system.hll")
+kmain: () {
+    pages.init(0x84000000, 0x84007000)
+    parent: u64 = spaces.create()
+    page: u8* = pages.alloc()
+    if spaces.try_map(parent, 0x40000000, page as u64, 22) == 0 { system.shutdown(1) }
+    if spaces.try_map(parent, 0x40000000, page as u64, 22) == 0 { system.shutdown(9) }
+    if spaces.try_map(parent, 0x40000000, (page as u64) + 4096, 22) != 0 { system.shutdown(10) }
+    if spaces.try_map(parent, 0x80000000, page as u64, 22) != 0 { system.shutdown(2) }
+    child: u64 = spaces.create()
+    if spaces.copy_user(parent, child) != 0 { system.shutdown(3) }
+    spaces.destroy(child)
+    spaces.destroy(parent)
+    for index in 0..7 { if pages.alloc() == null { system.shutdown(4) } }
+    if pages.alloc() != null { system.shutdown(5) }
+    pages.init(0x84000000, 0x84008000)
+    for index in 0..3 {
+        task := process.create(0x40000000)
+        if task == null { system.shutdown(6) }
+        process.destroy(task)
+    }
+    for index in 0..8 { if pages.alloc() == null { system.shutdown(7) } }
+    if pages.alloc() != null { system.shutdown(8) }
+    system.shutdown(0)
+}
+"#,
+    );
+    assert_eq!(exit, Some(0), "{uart}");
+}
+
+#[test]
+fn guest_elf_loader_rejects_reserved_ranges_and_truncated_payloads() {
+    let (uart, exit) = run_kernel_hll(
+        r#"
+pages := import("kernel/mm/physical_pages.hll")
+spaces := import("kernel/mm/address_space.hll")
+files := import("kernel/fs/files.hll")
+types := import("kernel/fs/fs_types.hll")
+elf := import("kernel/exec/elf_loader.hll")
+system := import("kernel/arch/riscv64/system.hll")
+kmain: () {
+    pages.init(0x84000000, 0x84010000)
+    base: u64 = 0x86000000
+    superblock: u32* = base as u32*
+    superblock[0] = 0x464C4C48 as u32
+    root_inode: types.DiskInode* = (base + 4096) as types.DiskInode*
+    root_inode.node_type = 2 as u16
+    root_inode.blocks[0] = 10 as u16
+    entry: types.DiskDirEntry* = (base + 40960) as types.DiskDirEntry*
+    entry.name[0] = 'b'
+    entry.name[1] = 'a'
+    entry.name[2] = 'd'
+    entry.inode = 1 as u16
+    inode: types.DiskInode* = (base + 4224) as types.DiskInode*
+    inode.node_type = 1 as u16
+    inode.size = 124 as u32
+    inode.blocks[0] = 11 as u16
+    data: u8* = (base + 45056) as u8*
+    data[0] = 127 as u8
+    data[1] = 69 as u8
+    data[2] = 76 as u8
+    data[3] = 70 as u8
+    data[4] = 2 as u8
+    data[5] = 1 as u8
+    data[6] = 1 as u8
+    @((data + 16) as u16*) = 2 as u16
+    @((data + 18) as u16*) = 243 as u16
+    @((data + 20) as u32*) = 1 as u32
+    @((data + 24) as u64*) = 0x40000000
+    @((data + 32) as u64*) = 64 as u64
+    @((data + 52) as u16*) = 64 as u16
+    @((data + 54) as u16*) = 56 as u16
+    @((data + 56) as u16*) = 1 as u16
+    @((data + 64) as u32*) = 1 as u32
+    @((data + 72) as u64*) = 120 as u64
+    @((data + 80) as u64*) = 0x80000000
+    @((data + 96) as u64*) = 4 as u64
+    @((data + 104) as u64*) = 4 as u64
+    files.init(base, 524288)
+    fd: i64 = files.open("/bad", 0)
+    if fd < 2 { system.shutdown(1) }
+    header: u8[64] = []
+    match elf.header(fd, &header[0]) {
+        Err(_) -> { system.shutdown(2) }
+        Ok(_) -> {}
+    }
+    root: u64 = spaces.create()
+    match elf.load(root, fd, &header[0]) {
+        Ok(_) -> { system.shutdown(3) }
+        Err(_) -> {}
+    }
+    @((&header[0] + 24) as u64*) = 0x4FFFF000
+    @((data + 80) as u64*) = 0x4FFFF000
+    @((data + 104) as u64*) = 4097
+    match elf.load(root, fd, &header[0]) {
+        Ok(_) -> { system.shutdown(7) }
+        Err(_) -> {}
+    }
+    @((&header[0] + 24) as u64*) = 0x40000000
+    @((data + 80) as u64*) = 0x40000000
+    @((data + 104) as u64*) = 4
+    inode.size = 122 as u32
+    match elf.load(root, fd, &header[0]) {
+        Ok(_) -> { system.shutdown(4) }
+        Err(_) -> {}
+    }
+    inode.size = 124 as u32
+    match elf.load(root, fd, &header[0]) {
+        Ok(pc) -> { if pc != 0x40000000 { system.shutdown(5) } }
+        Err(_) -> { system.shutdown(6) }
+    }
+    spaces.destroy(root)
+    files.close(fd)
+    system.shutdown(0)
+}
+"#,
+    );
+    assert_eq!(exit, Some(0), "{uart}");
+}
+
+#[test]
 fn rom_source_is_startup_concatenated_with_trap() {
     let expected = format!("{}{}", os_runtime::BOOT_STARTUP, os_runtime::BOOT_TRAP);
     assert_eq!(

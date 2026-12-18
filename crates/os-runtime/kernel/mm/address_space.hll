@@ -19,17 +19,51 @@ export address_space_map: (root: u64, virtual: u64, physical: u64, flags: u64) {
     page_tables.map(root, virtual, physical, flags)
 }
 
+export address_space_try_map: (root: u64, virtual: u64, physical: u64, flags: u64) -> u64 {
+    return page_tables.try_map(root, virtual, physical, flags)
+}
+
+export address_space_destroy: (root: u64) {
+    if root == 0 { return }
+    level2: u64* = root as u64*
+    for index2 in 0..TABLE_ENTRIES {
+        entry2: u64 = level2[index2]
+        if is_branch(entry2) {
+            level1: u64* = pte_address(entry2)
+            for index1 in 0..TABLE_ENTRIES {
+                entry1: u64 = level1[index1]
+                if is_branch(entry1) {
+                    level0: u64* = pte_address(entry1)
+                    for index0 in 0..TABLE_ENTRIES {
+                        leaf: u64 = level0[index0]
+                        if (leaf & config.PTE_VALID) != 0 and (leaf & config.PTE_USER) != 0 {
+                            physical: u64 = (leaf >> 10) << 12
+                            if physical >= config.PMM_BASE and physical < config.PMM_END {
+                                pages.free(physical as u8*)
+                            }
+                        }
+                    }
+                    pages.free(level0 as u8*)
+                }
+            }
+            pages.free(level1 as u8*)
+        }
+    }
+    pages.free(root as u8*)
+}
+
 export address_space_map_superpage: (root: u64, virtual: u64, physical: u64, flags: u64) {
     page_tables.map_superpage(root, virtual, physical, flags)
 }
 
 export address_space_create: () -> u64 {
     root: u64 = page_tables.alloc_root()
-    map_kernel(root)
+    if root != 0 { map_kernel(root) }
     return root
 }
 
-export address_space_copy_user: (parent_root: u64, child_root: u64) {
+export address_space_copy_user: (parent_root: u64, child_root: u64) -> u64 {
+    if parent_root == 0 or child_root == 0 { return 0 }
     level2: u64* = parent_root as u64*
     for index2 in 0..TABLE_ENTRIES {
         entry2: u64 = level2[index2]
@@ -48,16 +82,20 @@ export address_space_copy_user: (parent_root: u64, child_root: u64) {
                             flags: u64 = leaf & 0x3FE
                             destination: u8* = pages.alloc()
                             if destination == null {
-                                runtime.panic("fork address-space allocation failed".ptr)
+                                return 0
                             }
                             mem.copy(destination, source as u8*, PAGE_SIZE)
-                            page_tables.map(child_root, virtual, destination as u64, flags)
+                            if page_tables.try_map(child_root, virtual, destination as u64, flags) == 0 {
+                                pages.free(destination)
+                                return 0
+                            }
                         }
                     }
                 }
             }
         }
     }
+    return 1
 }
 
 export address_space_activate: (root: u64) {
@@ -66,6 +104,7 @@ export address_space_activate: (root: u64) {
 
 export address_space_boot: () {
     boot_root: u64 = address_space_create()
+    if boot_root == 0 { runtime.panic("boot address-space allocation failed".ptr) }
     csr.disable_interrupts()
     csr.activate_address_space(boot_root)
     klog.ok("sv39 enabled".ptr)
