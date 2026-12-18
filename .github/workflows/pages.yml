@@ -16,19 +16,17 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+  pages: read
 
 concurrency:
   group: pages
   cancel-in-progress: true
 
 jobs:
-  build-and-deploy:
+  build:
     runs-on: ${{ inputs.runner || vars.RUNNER_TYPE || 'ubuntu-latest' }}
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact_id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -45,7 +43,7 @@ jobs:
         run: cargo install --locked --version 0.21.14 trunk
 
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Compute public URL
         shell: bash
@@ -66,11 +64,50 @@ jobs:
       - name: Build Guide
         run: cargo run --release -p full_stack_guide -- build --root guide --out dist --rebuild-sandbox
 
+      - name: Verify IDE and Guide entry points
+        shell: bash
+        run: |
+          test -s dist/index.html
+          test -s dist/full_stack_bg.wasm
+          test -s dist/guide/index.html
+          test -s dist/guide/sandbox/full_stack_guide_wasm_bg.wasm
+
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        id: upload
+        uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
+  deploy:
+    needs: build
+    runs-on: ${{ inputs.runner || vars.RUNNER_TYPE || 'ubuntu-latest' }}
+    permissions:
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Wait for the uploaded Pages artifact to appear in this run
+        uses: actions/github-script@v9
+        env:
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+        with:
+          retries: 3
+          script: |
+            const id = process.env.ARTIFACT_ID
+            if (!id) throw new Error('Pages upload returned no artifact ID')
+            for (const delay of [0, 2, 4, 8, 16, 30]) {
+              await new Promise(resolve => setTimeout(resolve, delay * 1000))
+              const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+                ...context.repo, run_id: context.runId, name: 'github-pages'
+              })
+              if (data.artifacts.some(a => String(a.id) === id && !a.expired)) return
+              core.info(`Waiting for github-pages artifact ${id}`)
+            }
+            throw new Error(`Artifact ${id} is unavailable in run ${context.runId}`)
+
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
