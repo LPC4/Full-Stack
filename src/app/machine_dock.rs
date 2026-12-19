@@ -4,7 +4,6 @@ use chrome::ActionTone;
 use eframe::egui;
 use full_stack::session::MachineState;
 
-// Lifecycle and single-step verbs live on the debug surface; the dock owns the rest.
 #[derive(Clone)]
 enum Transport {
     StepN(u64),

@@ -292,7 +292,6 @@ impl FullStackApp {
     // Runtime console and framebuffer deliberately live elsewhere.
     fn debugger_surface(&mut self, ui: &mut egui::Ui) {
         use super::debug_view::DebugView;
-        self.debug_transport_bar(ui);
         ui.add_space(metrics::PANEL_HEADER_PAD_Y);
         ui.horizontal(|ui| {
             ui.add_space(metrics::PANEL_INSET_X);
@@ -314,79 +313,6 @@ impl FullStackApp {
             DebugView::Disasm => self.show_disasm(ui),
             DebugView::Memory => self.show_memory(ui),
             DebugView::Stack => self.show_stack(ui),
-        }
-    }
-
-    // Mirrors the F5/F6/F10/F11 shortcuts.
-    fn debug_transport_bar(&mut self, ui: &mut egui::Ui) {
-        use crate::ui::theme::icons;
-        let Some(live) = self.live.as_ref() else {
-            return;
-        };
-        let paused = live.state == MachineState::Paused;
-        let alive = live.state.is_alive();
-        let now = ui.input(|i| i.time);
-        ui.add_space(metrics::PANEL_HEADER_PAD_Y);
-        let mut act: Option<DebugAction> = None;
-        ui.horizontal(|ui| {
-            ui.add_space(metrics::PANEL_INSET_X);
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if alive {
-                let (glyph, tip) = if paused {
-                    (icons::RUN, "Resume (F5)")
-                } else {
-                    (icons::PAUSE, "Pause (F6)")
-                };
-                if icon_button(ui, glyph, tip, true, false).clicked() {
-                    act = Some(DebugAction::PauseResume);
-                }
-            }
-            let dim = !paused;
-            let step_tip = match self.step_unit {
-                super::machine_dock::StepUnit::Line => "Step over source line (F10)",
-                super::machine_dock::StepUnit::Instruction => "Step one instruction (F10)",
-                super::machine_dock::StepUnit::Cycle => "Step one cycle (F10)",
-            };
-            if icon_button(ui, icons::STEP_OVER, step_tip, false, dim).clicked() && paused {
-                act = Some(DebugAction::StepOver);
-            }
-            if icon_button(ui, icons::STEP_IN, "Step into (F11)", false, dim).clicked() && paused {
-                act = Some(DebugAction::StepIn);
-            }
-            if icon_button(ui, icons::STEP_OUT, "Step out (Shift+F11)", false, dim).clicked()
-                && paused
-            {
-                act = Some(DebugAction::StepOut);
-            }
-            ui.add_space(metrics::SECTION_GAP);
-            if icon_button(ui, icons::RESTART, "Restart (Ctrl+F5)", false, false).clicked() {
-                act = Some(DebugAction::Restart);
-            }
-            if icon_button(ui, icons::STOP, "Stop (Shift+F5)", false, !alive).clicked() && alive {
-                act = Some(DebugAction::Stop);
-            }
-        });
-        ui.add_space(metrics::PANEL_HEADER_PAD_Y);
-        match act {
-            Some(DebugAction::PauseResume) => {
-                if let Some(live) = &mut self.live {
-                    if live.state == MachineState::Paused {
-                        live.resume();
-                    } else {
-                        live.pause();
-                    }
-                }
-            }
-            Some(DebugAction::StepOver) => self.step_selected_live_machine(),
-            Some(DebugAction::StepIn) => self.step_into_selected_live_machine(),
-            Some(DebugAction::StepOut) => {
-                if let Some(live) = &mut self.live {
-                    live.step_out();
-                }
-            }
-            Some(DebugAction::Restart) => self.restart_selected_config(now),
-            Some(DebugAction::Stop) => self.stop_live_machine(),
-            None => {}
         }
     }
 
@@ -510,54 +436,5 @@ impl FullStackApp {
             .iter()
             .find(|(path, _)| *path == rel)
             .map(|(_, source)| (*source).to_owned())
-    }
-}
-
-#[derive(Clone, Copy)]
-enum DebugAction {
-    PauseResume,
-    StepOver,
-    StepIn,
-    StepOut,
-    Restart,
-    Stop,
-}
-
-fn icon_button(
-    ui: &mut egui::Ui,
-    glyph: &str,
-    tip: &str,
-    primary: bool,
-    dim: bool,
-) -> egui::Response {
-    let size = egui::vec2(26.0, 22.0);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let hovered = resp.hovered() && !dim;
-    let color = if dim {
-        theme::TEXT_FAINT
-    } else if primary {
-        theme::ELECTRIC
-    } else if hovered {
-        theme::TEXT
-    } else {
-        theme::TEXT_DIM
-    };
-    let painter = ui.painter_at(rect);
-    if hovered {
-        painter.rect_filled(rect, 0.0, theme::SURFACE);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        glyph,
-        egui::FontId::proportional(15.0),
-        color,
-    );
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, !dim, tip));
-    if dim {
-        resp.on_hover_text(format!("{tip} \u{00B7} pause to use"))
-    } else {
-        resp.on_hover_text(tip)
     }
 }

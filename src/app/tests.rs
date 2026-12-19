@@ -519,6 +519,68 @@ fn framebuffer_run_keeps_console_and_graphics_in_the_ide() {
 }
 
 #[test]
+fn settings_yields_only_to_successful_file_opens() {
+    let mut fs = MemoryFs::new();
+    let path = VPath::parse("demo.hll").expect("path");
+    fs.write_text(&path, "main: () -> i32 { return 1 }")
+        .expect("write demo");
+    let mut app = test_app(IdeWorkspace::new(Box::new(fs)).expect("workspace"));
+    app.settings_open = true;
+    app.open_path(VPath::parse("missing.hll").expect("path"));
+    assert!(app.settings_open);
+    assert!(
+        app.status_message
+            .unwrap_or_default()
+            .contains("missing.hll")
+    );
+    app.status_message = None;
+    for _ in 0..2 {
+        app.settings_open = true;
+        app.open_path(path.clone());
+        assert!(!app.settings_open);
+        assert_eq!(app.active_path(), Some(path.clone()));
+    }
+}
+
+#[test]
+fn kittest_switching_a_live_target_requires_confirmation() {
+    let root = temp_root("live_switch");
+    write_native_workspace(&root);
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 768.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            let mut app =
+                test_app(IdeWorkspace::new(Box::new(MemoryFs::new())).expect("workspace"));
+            app.open_native_workspace_folder(&root);
+            let mut other = app.configs()[0].clone();
+            other.name = "other".into();
+            app.workspace.run_configs_mut().configs.push(other);
+            app.settings_open = true;
+            app.debug_selected_config(1.0);
+            assert!(!app.settings_open);
+            app.request_config(0);
+            assert!(app.pending_config.is_none());
+            assert!(app.machine_alive());
+            app.request_config(1);
+            app
+        });
+    harness.get_by_label("Cancel").click();
+    harness.step();
+    assert!(harness.state().pending_config.is_none());
+    assert!(harness.state().machine_alive());
+    assert_eq!(harness.state().selected_config, 0);
+    harness.state_mut().request_config(1);
+    harness.run_steps(3);
+    harness.get_by_label("Stop and switch").click();
+    harness.step();
+    assert!(!harness.state().machine_alive());
+    assert_eq!(harness.state().selected_config, 1);
+    drop(harness);
+    fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
 fn kittest_debug_tabs_focus_close_and_keep_the_session() {
     let root = temp_root("kittest_debug_tabs");
     write_native_workspace(&root);
@@ -542,6 +604,10 @@ fn kittest_debug_tabs_focus_close_and_keep_the_session() {
         .click();
     harness.step();
     assert!(!harness.state().debugger_focused());
+    let before = harness.state().live.as_ref().expect("session").steps;
+    harness.get_by_label("Step one instruction (F10)").click();
+    harness.step();
+    assert!(harness.state().live.as_ref().expect("session").steps > before);
 
     harness
         .get_by_role_and_label(egui::accesskit::Role::Button, "[debug] main.hll")

@@ -56,10 +56,35 @@
   }
 
   // --- Sidebar ---
+  function setDrawer(open) {
+    document.body.classList.toggle("sidebar-open", open);
+    if (menuButton) menuButton.setAttribute("aria-expanded", String(open));
+  }
+
   if (menuButton) {
     menuButton.addEventListener("click", function () {
-      var open = document.body.classList.toggle("sidebar-open");
-      menuButton.setAttribute("aria-expanded", String(open));
+      var open = !document.body.classList.contains("sidebar-open");
+      setDrawer(open);
+      if (open) {
+        var current = document.querySelector('.chapter-list a[aria-current="page"]');
+        if (current) current.focus();
+      }
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && document.body.classList.contains("sidebar-open")) {
+        event.preventDefault();
+        setDrawer(false);
+        menuButton.focus();
+      }
+    });
+    document.addEventListener("click", function (event) {
+      if (!document.body.classList.contains("sidebar-open") ||
+          event.target.closest(".sidebar, .menu-toggle")) return;
+      setDrawer(false);
+      if (document.activeElement === document.body) menuButton.focus();
+    });
+    window.matchMedia("(max-width: 900px)").addEventListener("change", function () {
+      setDrawer(false);
     });
   }
 
@@ -665,7 +690,7 @@
     }
 
     event.preventDefault();
-    document.body.classList.remove("sidebar-open");
+    setDrawer(false);
     navigate(link.href, { push: true, focus: true });
   });
 

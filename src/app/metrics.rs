@@ -1,4 +1,5 @@
-pub(super) const TOP_BAR_HEIGHT: f32 = 34.0;
+pub(super) const STACKED_HEADER_WIDTH: f32 = 700.0;
+pub(super) const TOP_BAR_HEIGHT: f32 = 40.0;
 pub(super) const STATUS_BAR_HEIGHT: f32 = 28.0;
 pub(super) const ACTIVITY_RAIL_WIDTH: f32 = 46.0;
 

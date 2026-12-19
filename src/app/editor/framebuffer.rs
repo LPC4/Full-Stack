@@ -6,8 +6,13 @@ use super::{
 impl FullStackApp {
     // The display stays inside the IDE so the terminal and framebuffer remain visible together.
     pub(in crate::app) fn framebuffer_window(&mut self, ctx: &egui::Context) {
-        let show = self.live.as_ref().is_some_and(|live| live.state.is_alive())
-            && self.config_has_screen();
+        let show = self.machine_alive()
+            && self.config_has_screen()
+            && self.screen_visible.unwrap_or_else(|| {
+                self.live
+                    .as_ref()
+                    .is_some_and(|live| live.framebuffer_version() != 0)
+            });
         if !show {
             return;
         }
@@ -48,7 +53,7 @@ impl FullStackApp {
         };
 
         if close_requested {
-            self.stop_live_machine();
+            self.screen_visible = Some(false);
         }
     }
 

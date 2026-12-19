@@ -296,19 +296,19 @@ the hardwired `x0`.
 So now t0 contains 55, and since we don't have any way to see a returned value or anything, we'll
 have to inspect the registers. This can be done through the IDE:
 
-1. Boot up [the IDE](https://lpc4.github.io/Full-Stack/). At the top left, click `open folder` and pick `lessons`.
+1. Boot up [the IDE](https://lpc4.github.io/Full-Stack/). At the top left, click `Files` and pick `lessons`.
 2. In the file tree, open lesson one:
    [`01_sum/sum.s`](repo:programs/lessons/01_sum/sum.s). It's this exact program, plus a couple of
    extra lines that we'll get to in a moment.
 3. In the top right, select the run configuration `01: sum 1..10`.
-4. Click `debug`: the machine starts paused on the very first instruction.
+4. Click `Debug`: the machine starts paused on the very first instruction.
 5. Open the Inspect tool in the left rail and pick the `CPU` pane: that's the register file.
 6. Step through the program with the step controls.
 7. When the loop falls through to `done` (one of those extra lines), `t0` reads `37`. The debugger shows registers in hexadecimal, and
    0x37 is 55 in decimal.
 
 Registers are only one view of the machine, the debugger has some more. The `[debug]` tab that
-opened when you clicked `debug` has four views along the top: `code`, `disasm`, `memory` and
+opened when you clicked `Debug` has four views along the top: `code`, `disasm`, `memory` and
 `stack`. `code` is the one you've been looking at: a read-only copy of the source that follows the
 pc around. Switch to `disasm` and you're looking at the *disassembly*: the instructions as they
 actually sit in memory, one per row, with the address on the left, then the raw 32-bit encoding of

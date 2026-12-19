@@ -2,6 +2,9 @@ use super::{FullStackApp, MachineState, MainSurface, TerminalKind, Tool, egui, q
 
 impl FullStackApp {
     pub(super) fn handle_shortcuts(&mut self, ui: &egui::Ui, now: f64) {
+        if self.pending_config.is_some() {
+            return;
+        }
         if self.guest_input_active() && ui.input(|i| i.modifiers.command || i.modifiers.ctrl) {
             return;
         }
@@ -48,10 +51,14 @@ impl FullStackApp {
         {
             live.pause();
         }
-        if ui.input(|i| i.key_pressed(egui::Key::F10)) && self.live.is_some() {
+        let paused = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.state == MachineState::Paused);
+        if paused && ui.input(|i| i.key_pressed(egui::Key::F10)) {
             self.step_selected_live_machine();
         }
-        if ui.input(|i| i.key_pressed(egui::Key::F11)) && self.live.is_some() {
+        if paused && ui.input(|i| i.key_pressed(egui::Key::F11)) {
             if ui.input(|i| i.modifiers.shift) {
                 if let Some(live) = &mut self.live {
                     live.step_out();

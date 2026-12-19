@@ -179,6 +179,8 @@ pub struct FullStackApp {
     last_build: Option<full_stack::session::BuildOutcome>,
     pub(super) settings: settings::AppSettings,
     pub(super) settings_open: bool,
+    pending_config: Option<usize>,
+    screen_visible: Option<bool>,
     pub(super) repository_paths: HashMap<VPath, VPath>,
     reference_jump: Option<(VPath, usize)>,
 }
@@ -265,6 +267,8 @@ impl FullStackApp {
             last_build: None,
             settings,
             settings_open: false,
+            pending_config: None,
+            screen_visible: None,
             repository_paths: HashMap::new(),
             reference_jump: None,
         };
@@ -497,7 +501,14 @@ impl eframe::App for FullStackApp {
 
         egui::Panel::top("top_bar")
             .resizable(false)
-            .exact_size(metrics::TOP_BAR_HEIGHT)
+            .exact_size(
+                metrics::TOP_BAR_HEIGHT
+                    * if ui.available_width() < metrics::STACKED_HEADER_WIDTH {
+                        2.0
+                    } else {
+                        1.0
+                    },
+            )
             .frame(chrome_band)
             .show(ui, |ui| self.top_bar(ui, now));
 
@@ -533,6 +544,7 @@ impl eframe::App for FullStackApp {
         self.quick_open_overlay(ui.ctx());
         self.explorer_confirm_overlay(ui.ctx());
         self.framebuffer_window(ui.ctx());
+        self.confirm_config_switch(ui.ctx());
     }
 }
 

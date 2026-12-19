@@ -802,6 +802,21 @@ clear             clear the shell";
             .shell_echo(ConsoleStream::Stdout, lines.join("\n"));
     }
 
+    fn can_select_target(&mut self, index: usize) -> bool {
+        if index == self.selected_config {
+            return true;
+        }
+        if self.machine_alive() {
+            self.terminal.shell_echo(
+                ConsoleStream::Error,
+                "Stop the machine before switching targets",
+            );
+            return false;
+        }
+        self.select_config(index);
+        true
+    }
+
     fn shell_use(&mut self, args: &[&str]) {
         let Some(index) = args.first().and_then(|a| a.parse::<usize>().ok()) else {
             self.terminal
@@ -813,7 +828,9 @@ clear             clear the shell";
                 .shell_echo(ConsoleStream::Error, format!("no config at index {index}"));
             return;
         }
-        self.select_config(index);
+        if !self.can_select_target(index) {
+            return;
+        }
         let name = self
             .selected_config()
             .map(|c| c.name.clone())
@@ -848,12 +865,10 @@ clear             clear the shell";
                     .shell_echo(ConsoleStream::Error, format!("no config at index {index}"));
                 return false;
             }
-            self.select_config(index);
-            return true;
+            return self.can_select_target(index);
         }
         if let Some(index) = self.configs().iter().position(|c| c.name == *arg) {
-            self.select_config(index);
-            true
+            self.can_select_target(index)
         } else {
             self.terminal
                 .shell_echo(ConsoleStream::Error, format!("no config named `{arg}`"));
@@ -946,7 +961,7 @@ clear             clear the shell";
         };
         match self.workspace.open_document(vpath) {
             Ok(()) => {
-                self.reset_layer_for_active_file();
+                self.document_focus_changed();
                 self.terminal
                     .shell_echo(ConsoleStream::Success, format!("opened {path}"));
             }

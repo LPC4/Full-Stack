@@ -94,9 +94,53 @@ fn outline(rendered: &Rendered) -> String {
     out
 }
 
+const NO_SCRIPT: &str = r#"<noscript><style>
+.menu-toggle, .theme-toggle { display: none; }
+@media screen and (max-width: 900px) {
+  body .body { display: block; }
+  body .body .sidebar { position: static; transform: none; visibility: visible; width: auto; max-height: 35vh; }
+}
+</style></noscript>"#;
+
+const THEME_TOGGLE: &str = r#"<button class="theme-toggle" type="button" aria-label="Toggle theme" title="Toggle theme">
+<svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M4.7 4.7l1.5 1.5M17.8 17.8l1.5 1.5M2.6 12h2.1M19.3 12h2.1M4.7 19.3l1.5-1.5M17.8 6.2l1.5-1.5"/></svg>
+<svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.7A8.7 8.7 0 0 1 9.3 3.6 8.7 8.7 0 1 0 20.4 14.7z"/></svg>
+</button>"#;
+
+fn home_href(root: &str) -> &str {
+    if root.is_empty() { "./" } else { root }
+}
+
+fn product_header(config: &Config, guide_title: &str, guide_home: &str, site_root: &str) -> String {
+    let brand = guide_title.strip_suffix(" Guide").unwrap_or(guide_title);
+    let repo_link = config
+        .repo_url
+        .as_deref()
+        .map(|url| {
+            format!("<a class=\"repo\" href=\"{url}\" title=\"Source on GitHub\">GitHub</a>")
+        })
+        .unwrap_or_default();
+
+    format!(
+        r#"<header class="topbar">
+<button class="menu-toggle" type="button" aria-controls="sidebar" aria-label="Toggle chapters" aria-expanded="false"><span></span></button>
+<a class="brand" href="{guide_home}">{brand}</a>
+<nav class="products" aria-label="Full-Stack">
+<span aria-current="true">Guide</span>
+<a class="ide" href="{site_root}" title="Open the browser IDE">IDE</a>
+</nav>
+<div class="topbar-right">
+{THEME_TOGGLE}
+{repo_link}
+</div>
+</header>"#
+    )
+}
+
 pub fn build(config: &Config, pages: &[Page], index: usize, rendered: &Rendered) -> String {
     let current = &pages[index];
     let guide_root = current.route.path_to_guide_root();
+    let guide_home = home_href(&guide_root);
     let site_root = current.route.path_to_site_root();
     let canonical = current.route.href_from(&current.route);
     let title = escape(&current.title);
@@ -127,13 +171,7 @@ pub fn build(config: &Config, pages: &[Page], index: usize, rendered: &Rendered)
         .map(|page| nav_link(page, current, "next"))
         .unwrap_or_default();
 
-    let repo_link = config
-        .repo_url
-        .as_deref()
-        .map(|url| {
-            format!("<a class=\"repo\" href=\"{url}\" title=\"Source on GitHub\">GitHub</a>")
-        })
-        .unwrap_or_default();
+    let header = product_header(config, &guide_title, guide_home, &site_root);
 
     format!(
         r##"<!DOCTYPE html>
@@ -157,22 +195,12 @@ pub fn build(config: &Config, pages: &[Page], index: usize, rendered: &Rendered)
     if (t) document.documentElement.dataset.theme = t;
   }} catch (e) {{}}
 </script>
+{NO_SCRIPT}
 </head>
 <body class="{sidebar_class}{outline_class}">
 <a class="skip-link" href="#content">Skip to content</a>
 <div class="page">
-<header class="topbar">
-<button class="menu-toggle" type="button" aria-label="Toggle chapters" aria-expanded="false"><span></span></button>
-<a class="brand" href="{guide_root}">{guide_title}</a>
-<div class="topbar-right">
-<button class="theme-toggle" type="button" aria-label="Toggle theme" title="Toggle theme">
-<svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.6v2.1M12 19.3v2.1M4.7 4.7l1.5 1.5M17.8 17.8l1.5 1.5M2.6 12h2.1M19.3 12h2.1M4.7 19.3l1.5-1.5M17.8 6.2l1.5-1.5"/></svg>
-<svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.4 14.7A8.7 8.7 0 0 1 9.3 3.6 8.7 8.7 0 1 0 20.4 14.7z"/></svg>
-</button>
-<a class="ide" href="{site_root}" title="Open the browser IDE">Open IDE</a>
-{repo_link}
-</div>
-</header>
+{header}
 <div class="body">
 <div class="sidebar" id="sidebar">{sidebar}</div>
 <main class="content" id="content">
@@ -226,7 +254,10 @@ mod tests {
     #[test]
     fn generated_navigation_uses_clean_urls() {
         let pages = split::split("Intro", "intro\n\n## CPU\nchapter\n\n### Registers\npage\n");
+        let intro = build(&config(), &pages, 0, &Rendered::default());
+        assert!(intro.contains(r#"class="brand" href="./""#));
         let html = build(&config(), &pages, 2, &Rendered::default());
+        assert!(html.contains(r#"class="brand" href="../../""#));
         assert!(html.contains("href=\"../../cpu/\""));
         assert!(html.contains("href=\"../../\""));
         assert!(html.contains("href=\"../../../\" title=\"Open the browser IDE\""));

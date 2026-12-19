@@ -341,7 +341,7 @@ impl FullStackApp {
             && let Some(root) = self.config_root(&config)
             && self.workspace.open_document(root).is_ok()
         {
-            self.reset_layer_for_active_file();
+            self.document_focus_changed();
         }
         self.build_active_document(now);
     }

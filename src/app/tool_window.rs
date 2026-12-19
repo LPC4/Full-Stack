@@ -24,8 +24,53 @@ impl FullStackApp {
         }
     }
 
+    pub(super) fn request_config(&mut self, idx: usize) {
+        if idx == self.selected_config || idx >= self.configs().len() {
+            return;
+        }
+        if self.machine_alive() {
+            self.pending_config = Some(idx);
+        } else {
+            self.select_config(idx);
+        }
+    }
+
+    pub(super) fn confirm_config_switch(&mut self, ctx: &egui::Context) {
+        let Some(idx) = self.pending_config else {
+            return;
+        };
+        let Some(config) = self.configs().get(idx) else {
+            self.pending_config = None;
+            return;
+        };
+        let response = egui::Modal::new("switch_target".into()).show(ctx, |ui| {
+            ui.heading(format!("Switch to {}?", config.name));
+            ui.label("Stopping the current machine discards its execution state.");
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    ui.close();
+                }
+                ui.button("Stop and switch").clicked()
+            })
+            .inner
+        });
+        if response.inner {
+            self.pending_config = None;
+            self.stop_live_machine();
+            self.select_config(idx);
+        } else if response.should_close() {
+            self.pending_config = None;
+        }
+    }
+
     fn run_panel(&mut self, ui: &mut egui::Ui) {
         chrome::panel_header(ui, "Run");
+        egui::ScrollArea::vertical()
+            .id_salt("run_form")
+            .show(ui, |ui| self.run_form(ui));
+    }
+
+    fn run_form(&mut self, ui: &mut egui::Ui) {
         let now = ui.input(|i| i.time);
         // Discover manifests once per frame; both the add combo and the editor read them.
         let manifests = self.discovered_manifests(now);
@@ -47,10 +92,14 @@ impl FullStackApp {
             });
         }
         if let Some(idx) = chosen {
-            self.select_config(idx);
+            self.request_config(idx);
         }
 
         ui.add_space(metrics::SECTION_GAP);
+        if self.machine_alive() {
+            ui.label("Stop the machine to edit run configurations.");
+            ui.disable();
+        }
         self.add_config_control(ui, &manifests);
         chrome::indented(ui, |ui| {
             if ui

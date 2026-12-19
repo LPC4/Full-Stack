@@ -73,7 +73,7 @@ impl FullStackApp {
         if let Some(root) = self.config_root(&config)
             && self.workspace.open_document(root).is_ok()
         {
-            self.reset_layer_for_active_file();
+            self.document_focus_changed();
         }
         self.refresh_build_target();
         self.refresh_stage_cache();
@@ -411,6 +411,8 @@ impl FullStackApp {
     }
 
     pub(super) fn open_session_surfaces(&mut self, debug: bool) {
+        self.settings_open = false;
+        self.screen_visible = None;
         // A fresh session starts pinned to "now" so the scrubber tracks the end.
         self.time_scrub = 0;
         self.time_follow_now = true;
@@ -510,6 +512,10 @@ impl FullStackApp {
         self.inspector.clear_session();
         self.code_follow = None;
         self.code_follow_scrolled = None;
+    }
+
+    pub(super) fn machine_alive(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| live.state.is_alive())
     }
 
     pub(super) fn config_has_screen(&self) -> bool {

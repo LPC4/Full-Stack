@@ -113,8 +113,10 @@ impl FullStackApp {
     }
 
     pub(super) fn open_path(&mut self, path: VPath) {
-        if self.workspace.open_document(path).is_ok() {
-            self.document_focus_changed();
+        let name = path.to_string();
+        match self.workspace.open_document(path) {
+            Ok(()) => self.document_focus_changed(),
+            Err(err) => self.status_message = Some(format!("Cannot open {name}: {err:?}")),
         }
     }
 
@@ -245,6 +247,8 @@ impl FullStackApp {
         self.reference_jump = None;
         self.reset_machine_views();
         self.mark_build_stale();
+        self.pending_config = None;
+        self.settings_open = false;
         self.selected_config = 0;
         self.reset_layer_for_active_file();
         if !self.workspace.run_configs().configs.is_empty() {
@@ -255,6 +259,7 @@ impl FullStackApp {
     }
 
     pub(super) fn document_focus_changed(&mut self) {
+        self.settings_open = false;
         self.main_surface = MainSurface::Document;
         self.reset_layer_for_active_file();
         // Switching tabs must not dim the lit spine; only edits and builds may.
@@ -427,10 +432,8 @@ impl FullStackApp {
         self.machine_texture = None;
         self.machine_texture_fill_count = None;
         self.reset_machine_views();
-        if let Some(root) = self.config_root(&config)
-            && self.workspace.open_document(root).is_ok()
-        {
-            self.reset_layer_for_active_file();
+        if let Some(root) = self.config_root(&config) {
+            self.open_path(root);
         }
         self.stage_cache = None;
         self.mark_build_stale();
