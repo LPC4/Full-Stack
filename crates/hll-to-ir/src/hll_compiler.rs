@@ -68,7 +68,17 @@ pub struct HllCompiler {
     capture_debug: bool,
 }
 
+thread_local! {
+    static PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static LOWERINGS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl HllCompiler {
+    /// Cumulative parser and IR lowering attempts on this thread, excluding import queries.
+    pub fn stage_counts() -> (u64, u64) {
+        (PARSES.get(), LOWERINGS.get())
+    }
+
     pub fn new(config: CompileConfig) -> Self {
         Self {
             config,
@@ -130,7 +140,7 @@ impl HllCompiler {
             String::new()
         };
 
-        // Phase 2: Parse
+        PARSES.set(PARSES.get().wrapping_add(1));
         let mut ast = Parser::new_with_spans(token_spans)
             .parse_program()
             .map_err(|e| vec![parser_diagnostic(e, prelude_lines)])?;
@@ -199,7 +209,7 @@ impl HllCompiler {
             }
         }
 
-        // Phase 4: IR lowering
+        LOWERINGS.set(LOWERINGS.get().wrapping_add(1));
         let prefix = self.config.string_prefix.as_deref().unwrap_or("str_");
         let mut compiler = HighLevelCompiler::with_string_prefix(prefix);
         compiler.set_type_prelude(self.config.type_prelude.clone());

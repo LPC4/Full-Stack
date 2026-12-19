@@ -34,8 +34,17 @@ fn mangled_name(prefix: &str, name: &str) -> String {
     }
 }
 
-// Parse `source` into an AST, surfacing lex/parse failures as a message.
+thread_local! {
+    static IMPORT_PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Cumulative import-query parse attempts on this thread, including invalid source.
+pub fn import_parse_count() -> u64 {
+    IMPORT_PARSES.get()
+}
+
 fn parse_module(source: &str) -> Result<Program, String> {
+    IMPORT_PARSES.set(import_parse_count().wrapping_add(1));
     let token_spans = Lexer::tokenize(source);
     if let Some((crate::token::Token::Error(msg), _)) = token_spans
         .iter()
@@ -48,39 +57,135 @@ fn parse_module(source: &str) -> Result<Program, String> {
         .map_err(|e| e.to_string())
 }
 
+/// A single parsed source unit for import queries within one resolution.
+pub struct ParsedModule(Program);
+
+impl ParsedModule {
+    pub fn parse(source: &str) -> Result<Self, String> {
+        parse_module(source).map(Self)
+    }
+
+    pub fn defines_code(&self) -> bool {
+        self.0.declarations.iter().any(|d| {
+            matches!(
+                &d.decl,
+                DeclNode::Function {
+                    body: Some(_),
+                    is_extern: false,
+                    ..
+                } | DeclNode::Variable {
+                    is_extern: false,
+                    ..
+                } | DeclNode::InferredVariable { .. }
+            )
+        })
+    }
+
+    pub fn module_imports(&self) -> Vec<(String, String)> {
+        self.0
+            .declarations
+            .iter()
+            .filter_map(|d| match &d.decl {
+                DeclNode::ModuleImport { alias, path } => Some((alias.clone(), path.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn exports(&self) -> HashSet<String> {
+        self.0
+            .declarations
+            .iter()
+            .filter(|d| d.exported)
+            .filter_map(|d| decl_name(&d.decl).map(str::to_owned))
+            .collect()
+    }
+
+    pub fn exported_link_symbols(&self) -> HashSet<String> {
+        self.0
+            .declarations
+            .iter()
+            .filter(|d| d.exported)
+            .filter_map(|d| match &d.decl {
+                DeclNode::Function {
+                    name,
+                    generics,
+                    is_extern: false,
+                    ..
+                } if generics.is_empty() => Some(name.clone()),
+                DeclNode::Variable {
+                    name,
+                    is_extern: false,
+                    ..
+                } => Some(name.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn exported_interfaces(&self) -> HashSet<String> {
+        self.0
+            .declarations
+            .iter()
+            .filter(|decl| decl.exported)
+            .filter_map(|decl| match &decl.decl {
+                DeclNode::Interface { name, .. } => Some(name.clone()),
+                DeclNode::Function {
+                    name,
+                    generics,
+                    is_extern: false,
+                    ..
+                } if !generics.is_empty() => Some(name.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn declaration_names(&self) -> HashSet<String> {
+        self.0
+            .declarations
+            .iter()
+            .filter_map(|d| decl_name(&d.decl).map(str::to_owned))
+            .collect()
+    }
+
+    pub fn interface_imports(&self) -> Result<Vec<(String, String)>, String> {
+        let interfaces = validated_interfaces(&self.0)?;
+        let interface = render_interface(&self.0, "", &interfaces, crate::TargetMode::Hosted)?;
+        Ok(self
+            .module_imports()
+            .into_iter()
+            .filter(|(alias, _)| interface.contains(&format!("{alias}.")))
+            .collect())
+    }
+
+    pub fn into_interface(
+        mut self,
+        prefix: &str,
+        aliases: &HashMap<String, ModuleAlias>,
+        target: crate::TargetMode,
+    ) -> Result<String, String> {
+        let interfaces = validated_interfaces(&self.0)?;
+        rewrite_qualified_access(&mut self.0, aliases)?;
+        render_interface(&self.0, prefix, &interfaces, target)
+    }
+}
+
 /// The qualified module bindings a unit declares, as `(alias, path)` in source order
 /// (its `alias := import("path")` / `const alias = import("path")` decls).
 pub fn collect_module_imports(source: &str) -> Result<Vec<(String, String)>, String> {
-    let program = parse_module(source)?;
-    Ok(program
-        .declarations
-        .iter()
-        .filter_map(|d| match &d.decl {
-            DeclNode::ModuleImport { alias, path } => Some((alias.clone(), path.clone())),
-            _ => None,
-        })
-        .collect())
+    Ok(ParsedModule::parse(source)?.module_imports())
 }
 
 /// Imports referenced by the exported interface, including generic bodies and qualified types.
 pub fn collect_interface_imports(source: &str) -> Result<Vec<(String, String)>, String> {
-    let interface = extract_interface(source)?;
-    Ok(collect_module_imports(source)?
-        .into_iter()
-        .filter(|(alias, _)| interface.contains(&format!("{alias}.")))
-        .collect())
+    ParsedModule::parse(source)?.interface_imports()
 }
 
 /// The names a module exports (its `export`ed declarations), for qualified-access
 /// visibility checks. Re-exported `external` declarations still count as exports.
 pub fn collect_exports(source: &str) -> Result<HashSet<String>, String> {
-    let program = parse_module(source)?;
-    Ok(program
-        .declarations
-        .iter()
-        .filter(|d| d.exported)
-        .filter_map(|d| decl_name(&d.decl).map(str::to_owned))
-        .collect())
+    Ok(ParsedModule::parse(source)?.exports())
 }
 
 /// Flat entry symbols shared by definitions and imported interfaces for this target.
@@ -115,76 +220,24 @@ pub fn collect_function_definitions(source: &str) -> Result<Vec<(String, bool)>,
 /// The exported names that become link symbols (non-extern, non-generic functions and
 /// non-extern globals), i.e. the exports a closure build mangles to `prefix__name`.
 pub fn collect_exported_link_symbols(source: &str) -> Result<HashSet<String>, String> {
-    let program = parse_module(source)?;
-    Ok(program
-        .declarations
-        .iter()
-        .filter(|d| d.exported)
-        .filter_map(|d| match &d.decl {
-            DeclNode::Function {
-                name,
-                generics,
-                is_extern: false,
-                ..
-            } if generics.is_empty() => Some(name.clone()),
-            DeclNode::Variable {
-                name,
-                is_extern: false,
-                ..
-            } => Some(name.clone()),
-            _ => None,
-        })
-        .collect())
+    Ok(ParsedModule::parse(source)?.exported_link_symbols())
 }
 
 /// Exported names prefixed by a closure build without becoming link symbols:
 /// interfaces, and generic functions the importer specializes into its own object.
 pub fn collect_exported_interfaces(source: &str) -> Result<HashSet<String>, String> {
-    let program = parse_module(source)?;
-    Ok(program
-        .declarations
-        .iter()
-        .filter(|decl| decl.exported)
-        .filter_map(|decl| match &decl.decl {
-            DeclNode::Interface { name, .. } => Some(name.clone()),
-            DeclNode::Function {
-                name,
-                generics,
-                is_extern: false,
-                ..
-            } if !generics.is_empty() => Some(name.clone()),
-            _ => None,
-        })
-        .collect())
+    Ok(ParsedModule::parse(source)?.exported_interfaces())
 }
 
 /// Whether a module defines code to assemble (a function body or non-extern global). Header-only
 /// modules (only consts/types, e.g. `layout`) produce no object and are skipped by the closure.
 pub fn defines_code(source: &str) -> Result<bool, String> {
-    let program = parse_module(source)?;
-    Ok(program.declarations.iter().any(|d| {
-        matches!(
-            &d.decl,
-            DeclNode::Function {
-                body: Some(_),
-                is_extern: false,
-                ..
-            } | DeclNode::Variable {
-                is_extern: false,
-                ..
-            } | DeclNode::InferredVariable { .. }
-        )
-    }))
+    Ok(ParsedModule::parse(source)?.defines_code())
 }
 
 /// The top-level declaration names in a module, including module-import aliases.
 pub fn collect_declaration_names(source: &str) -> Result<HashSet<String>, String> {
-    let program = parse_module(source)?;
-    Ok(program
-        .declarations
-        .iter()
-        .filter_map(|d| decl_name(&d.decl).map(str::to_owned))
-        .collect())
+    Ok(ParsedModule::parse(source)?.declaration_names())
 }
 
 // The declared name of a declaration, if it has one.
@@ -1259,7 +1312,10 @@ pub fn extract_interface_prefixed_with_aliases(
     aliases: &HashMap<String, ModuleAlias>,
     target: crate::TargetMode,
 ) -> Result<String, String> {
-    let mut program = parse_module(source)?;
+    ParsedModule::parse(source)?.into_interface(prefix, aliases, target)
+}
+
+fn validated_interfaces(program: &Program) -> Result<HashSet<String>, String> {
     let exported_interfaces = program
         .declarations
         .iter()
@@ -1269,10 +1325,18 @@ pub fn extract_interface_prefixed_with_aliases(
             _ => None,
         })
         .collect::<HashSet<_>>();
-    validate_exported_bounds(&program, &exported_interfaces)?;
-    rewrite_qualified_access(&mut program, aliases)?;
+    validate_exported_bounds(program, &exported_interfaces)?;
+    Ok(exported_interfaces)
+}
+
+fn render_interface(
+    program: &Program,
+    prefix: &str,
+    exported_interfaces: &HashSet<String>,
+    target: crate::TargetMode,
+) -> Result<String, String> {
     let exempt = abi_symbols(target);
-    let (mut exported_symbols, private_symbols) = module_symbol_sets(&program);
+    let (mut exported_symbols, private_symbols) = module_symbol_sets(program);
     exported_symbols.retain(|name| !exempt.contains(name));
     let mut out = String::new();
     for decl in &program.declarations {
@@ -1293,7 +1357,7 @@ pub fn extract_interface_prefixed_with_aliases(
             }
             _ => prefix,
         };
-        if let Some(rendered) = render_export(&node, symbol_prefix, &exported_interfaces)? {
+        if let Some(rendered) = render_export(&node, symbol_prefix, exported_interfaces)? {
             out.push_str(&rendered);
             out.push('\n');
         }

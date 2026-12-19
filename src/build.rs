@@ -1,4 +1,7 @@
-use crate::compilation_pipeline::{CompilationError, CompilationPipeline, TargetMode};
+use crate::compilation_pipeline::{
+    BinaryOutput, CompilationError, CompilationPipeline, PipelineFailure, PipelineResult,
+    TargetMode,
+};
 use asm_to_binary::assembler::link_layout::LinkLayout;
 use asm_to_binary::{AssembledOutput, LinkerError};
 use std::fmt;
@@ -391,11 +394,46 @@ impl BuildExecutor {
     }
 
     pub fn build(manifest: &BuildManifest) -> Result<BuildArtifacts, BuildError> {
+        Self::build_inner(manifest, CompilationPipeline::compile_stdlib_objects, None)
+    }
+
+    /// Capture the root's display stages while building with the supplied per-mode stdlib.
+    pub fn preview(
+        manifest: &BuildManifest,
+        provide: impl FnOnce(TargetMode) -> Result<Vec<(String, AssembledOutput)>, CompilationError>,
+    ) -> PipelineResult {
+        let mut stages = PipelineResult::default();
+        match Self::build_inner(manifest, provide, Some(&mut stages)) {
+            Ok(artifacts) => {
+                stages.binary = Some(BinaryOutput {
+                    assembled: artifacts.linked,
+                });
+            }
+            Err(_) if stages.has_errors() || stages.has_failure() => {}
+            Err(BuildError::Compile(CompilationError::Codegen(error))) => {
+                stages.failure = Some(PipelineFailure::Codegen(error));
+            }
+            Err(BuildError::Link(error)) => stages.failure = Some(PipelineFailure::Linker(error)),
+            Err(error) => stages.failure = Some(PipelineFailure::Build(error.to_string())),
+        }
+        stages
+    }
+
+    fn build_inner(
+        manifest: &BuildManifest,
+        provide: impl FnOnce(TargetMode) -> Result<Vec<(String, AssembledOutput)>, CompilationError>,
+        stages: Option<&mut PipelineResult>,
+    ) -> Result<BuildArtifacts, BuildError> {
+        let stdlib = match manifest.stdlib {
+            StdlibPolicy::None => Vec::new(),
+            StdlibPolicy::ForTarget => provide(manifest.target).map_err(BuildError::Compile)?,
+            StdlibPolicy::Explicit(mode) => provide(mode).map_err(BuildError::Compile)?,
+        };
         let plan = Self::plan(manifest);
         let mut units: Vec<BuiltUnit> = Vec::new();
 
         let mut prunable = std::collections::HashSet::new();
-        for (name, assembled) in Self::compile_stdlib(manifest)? {
+        for (name, assembled) in stdlib {
             prunable.insert(name.clone());
             units.push(BuiltUnit { name, assembled });
         }
@@ -420,7 +458,7 @@ impl BuildExecutor {
                 ImportClosurePolicy::Enabled { mangle_symbols } => {
                     pipeline.set_module_mangling(mangle_symbols);
                     for (name, mut assembled) in pipeline
-                        .compile_program_closure(&root.name, &root.source)
+                        .compile_closure(&root.name, &root.source, stages)
                         .map_err(BuildError::Compile)?
                     {
                         if name == root.name {
@@ -430,7 +468,7 @@ impl BuildExecutor {
                     }
                 }
                 ImportClosurePolicy::Disabled => {
-                    let mut root_unit = Self::compile_one(&mut pipeline, &root)?;
+                    let mut root_unit = Self::compile_one(&mut pipeline, &root, stages)?;
                     Self::mark_abi_exports(manifest, &mut root_unit.assembled);
                     units.push(root_unit);
                 }
@@ -508,17 +546,6 @@ impl BuildExecutor {
             .collect()
     }
 
-    fn compile_stdlib(
-        manifest: &BuildManifest,
-    ) -> Result<Vec<(String, AssembledOutput)>, BuildError> {
-        let mode = match manifest.stdlib {
-            StdlibPolicy::None => return Ok(Vec::new()),
-            StdlibPolicy::ForTarget => manifest.target,
-            StdlibPolicy::Explicit(mode) => mode,
-        };
-        CompilationPipeline::compile_stdlib_objects(mode).map_err(BuildError::Compile)
-    }
-
     // The source path feeds the pc-to-source line table so the debugger maps back to it.
     fn assemble_asm_root(
         pipeline: &mut CompilationPipeline,
@@ -542,14 +569,12 @@ impl BuildExecutor {
     fn compile_one(
         pipeline: &mut CompilationPipeline,
         source: &LoadedSource,
+        stages: Option<&mut PipelineResult>,
     ) -> Result<BuiltUnit, BuildError> {
         pipeline.set_artifact_stem(Some(source.name.clone()));
-        let result = pipeline
-            .compile(&source.source)
+        let tokens = pipeline
+            .compile_unit_tokens(&source.source, stages)
             .map_err(BuildError::Compile)?;
-        let (_, tokens) = pipeline
-            .compile_ir_to_assembly_with_tokens(&result.ir_program)
-            .map_err(|error| BuildError::Compile(CompilationError::Codegen(error)))?;
         let assembled = pipeline
             .assemble_named(&source.name, &tokens)
             .map_err(|err| BuildError::Assemble(err.message))?;
@@ -727,6 +752,44 @@ main: () -> i32 {
                 .any(|unit| unit.name == "manifest_single"),
             "root object should be present"
         );
+    }
+
+    #[test]
+    #[expect(clippy::print_stderr, reason = "report measurements with --nocapture")]
+    fn measure_import_builds_across_edits() {
+        use crate::compilation_pipeline::PipelineMetrics;
+        let mut previous = None;
+        for (case, root, leaf, strict) in [
+            ("clean", 1, 7, false),
+            ("root edit", 2, 7, false),
+            ("leaf edit", 2, 8, false),
+            ("profile", 2, 8, true),
+        ] {
+            let source = format!(
+                r#"helper := import("helper")
+main: () -> i32 {{ return helper.value() + {root} }}"#
+            );
+            let mut manifest = BuildManifest::hosted("measured", source);
+            manifest.run_semantic_analysis = strict;
+            manifest.module_resolver = Some(std::rc::Rc::new(move |name| {
+                (name == "helper").then(|| format!("export value: () -> i32 {{ return {leaf} }}"))
+            }));
+            let (artifacts, stats) = PipelineMetrics::measure(|| BuildExecutor::build(&manifest));
+            let linked = artifacts.expect("build").linked;
+            eprintln!("{case}: {stats:?}");
+            assert_eq!(stats.stdlib_builds, 1);
+            assert_eq!(stats.links, 1);
+            assert_eq!(stats.linked_bytes, linked.total_bytes() as u64);
+            assert!(stats.module_queries >= 2 && stats.import_parses > 0);
+            assert!(stats.compiler_parses >= 2 && stats.object_bytes > 0);
+            assert_eq!(stats.compiler_parses, stats.lowerings);
+            assert_eq!(stats.lowerings, stats.codegen);
+            assert_eq!(stats.codegen, stats.assemblies);
+            if let Some(text) = previous {
+                assert_eq!(text == linked.text_bytes(), strict, "{case}");
+            }
+            previous = Some(linked.text_bytes().to_vec());
+        }
     }
 
     #[test]

@@ -50,6 +50,8 @@ impl CompilationPipeline {
         path: &str,
         base_source_path: Option<&Path>,
     ) -> Result<Option<ResolvedModuleSource>, String> {
+        use super::metrics::MODULE_QUERIES;
+        MODULE_QUERIES.set(MODULE_QUERIES.get().wrapping_add(1));
         if Self::is_filesystem_import(path) {
             let raw_path = Path::new(path);
             let candidate = if raw_path.is_absolute() {
@@ -122,22 +124,20 @@ impl CompilationPipeline {
 
     pub(super) fn resolve_modules(&self, source: &str) -> Result<ResolvedModules, Vec<Diagnostic>> {
         let mut state = ImportInterfaceState::default();
-        let Ok(mut local_names) = hll_to_ir::imports::collect_declaration_names(source) else {
+        let Ok(module) = hll_to_ir::imports::ParsedModule::parse(source) else {
             return Ok(ResolvedModules {
                 prelude: None,
                 aliases: std::collections::HashMap::new(),
             });
         };
-        for (alias, _) in hll_to_ir::imports::collect_module_imports(source)
-            .map_err(|msg| vec![Diagnostic::new(DiagnosticLevel::Error, msg)])?
-        {
-            local_names.remove(&alias);
+        let module_imports = module.module_imports();
+        state.local_names = module.declaration_names();
+        drop(module);
+        for (alias, _) in &module_imports {
+            state.local_names.remove(alias);
         }
-        state.local_names = local_names;
 
         if self.module_resolver.is_some() || self.current_source_path.is_some() {
-            let module_imports = hll_to_ir::imports::collect_module_imports(source)
-                .map_err(|msg| vec![Diagnostic::new(DiagnosticLevel::Error, msg)])?;
             if self.target_mode == TargetMode::Kernel
                 && !module_imports.iter().any(|(_, path)| {
                     Self::module_key(path)
@@ -213,7 +213,10 @@ impl CompilationPipeline {
         }
 
         state.visiting.push(identity.clone());
-        let dependency_imports = hll_to_ir::imports::collect_interface_imports(&resolved.source)
+        let module = hll_to_ir::imports::ParsedModule::parse(&resolved.source)
+            .map_err(|msg| vec![Diagnostic::new(DiagnosticLevel::Error, msg)])?;
+        let dependency_imports = module
+            .interface_imports()
             .map_err(|msg| vec![Diagnostic::new(DiagnosticLevel::Error, msg)])?;
         let mut dependency_aliases = std::collections::HashMap::new();
         let mut dependency_targets = std::collections::HashMap::new();
@@ -238,30 +241,12 @@ impl CompilationPipeline {
         }
         state.visiting.pop();
 
-        let exports = hll_to_ir::imports::collect_exports(&resolved.source).map_err(|msg| {
-            vec![Diagnostic::new(
-                DiagnosticLevel::Error,
-                format!("failed to read exports of \"{path}\": {msg}"),
-            )]
-        })?;
-        let namespaced = hll_to_ir::imports::collect_exported_interfaces(&resolved.source)
-            .map_err(|msg| {
-                vec![Diagnostic::new(
-                    DiagnosticLevel::Error,
-                    format!("failed to read interfaces of \"{path}\": {msg}"),
-                )]
-            })?;
+        let exports = module.exports();
+        let namespaced = module.exported_interfaces();
+        let declared = module.declaration_names();
         let mangle_this = self.mangle_modules && !resolved.is_stdlib;
         let (prefix, mangled) = if mangle_this {
-            let mut link_symbols = hll_to_ir::imports::collect_exported_link_symbols(
-                &resolved.source,
-            )
-            .map_err(|msg| {
-                vec![Diagnostic::new(
-                    DiagnosticLevel::Error,
-                    format!("failed to read exports of \"{path}\": {msg}"),
-                )]
-            })?;
+            let mut link_symbols = module.exported_link_symbols();
             let exempt = hll_to_ir::imports::abi_symbols(self.target_mode);
             link_symbols.retain(|name| !exempt.contains(name));
             (
@@ -282,29 +267,18 @@ impl CompilationPipeline {
                 )?;
             }
             state.prelude.push_str(
-                &hll_to_ir::imports::extract_interface_prefixed_with_aliases(
-                    &resolved.source,
-                    &prefix,
-                    &dependency_aliases,
-                    self.target_mode,
-                )
-                .map_err(|msg| {
-                    vec![Diagnostic::new(
-                        DiagnosticLevel::Error,
-                        format!("failed to extract interface of \"{path}\": {msg}"),
-                    )]
-                })?,
+                &module
+                    .into_interface(&prefix, &dependency_aliases, self.target_mode)
+                    .map_err(|msg| {
+                        vec![Diagnostic::new(
+                            DiagnosticLevel::Error,
+                            format!("failed to extract interface of \"{path}\": {msg}"),
+                        )]
+                    })?,
             );
         }
 
         let member_aliases = module_member_aliases(alias, &resolved.key, &exports);
-        let declared =
-            hll_to_ir::imports::collect_declaration_names(&resolved.source).map_err(|msg| {
-                vec![Diagnostic::new(
-                    DiagnosticLevel::Error,
-                    format!("failed to read declarations of \"{path}\": {msg}"),
-                )]
-            })?;
         Ok((
             identity,
             hll_to_ir::imports::ModuleAlias {

@@ -86,6 +86,7 @@ impl std::fmt::Display for PipelineFailure {
     }
 }
 
+#[derive(Default)]
 pub struct PipelineResult {
     pub diagnostics: Vec<Diagnostic>,
     pub lex: Option<LexOutput>,

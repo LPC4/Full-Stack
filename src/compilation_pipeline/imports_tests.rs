@@ -1,5 +1,37 @@
 use super::*;
 
+#[test]
+fn import_resolution_parses_each_unit_once() {
+    let mut pipeline = CompilationPipeline::new();
+    pipeline.set_module_resolver(Some(Box::new(|name| {
+        (name == "provider").then(|| "export helper: () -> i32 { return 7 }".to_owned())
+    })));
+    let source = r#"provider := import("provider")"#;
+    for mangled in [true, false] {
+        pipeline.mangle_modules = mangled;
+        let before = hll_to_ir::imports::import_parse_count();
+        let resolved = pipeline.resolve_modules(source).expect("resolve provider");
+        let parses = hll_to_ir::imports::import_parse_count() - before;
+        assert!(resolved.aliases["provider"].exports.contains("helper"));
+        assert_eq!(parses, 2, "mangled = {mangled}");
+    }
+}
+
+#[test]
+fn closure_discovery_parses_each_code_module_once() {
+    let mut pipeline = CompilationPipeline::new();
+    pipeline.set_module_resolver(Some(Box::new(|name| {
+        (name == "provider").then(|| "export helper: () -> i32 { return 7 }".to_owned())
+    })));
+    let source = r#"provider := import("provider")
+main: () -> i32 { return provider.helper() }"#;
+    let (objects, metrics) =
+        PipelineMetrics::measure(|| pipeline.compile_program_closure("root", source));
+    assert_eq!(objects.expect("compile closure").len(), 2);
+    // Two discovery parses, two unit roots and the provider interface.
+    assert_eq!(metrics.import_parses, 5);
+}
+
 // A unit's direct `import` pulls in the target's exported interface: types/consts
 // fold locally and exported functions resolve as `external` references.
 #[test]

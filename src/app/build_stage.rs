@@ -1,8 +1,7 @@
 use super::{
-    AssembledOutput, BinaryOutput, BuildError, BuildExecutor, BuildManifest, BuildObject,
-    BuildSource, CompilationPipeline, ConsoleStream, FullStackApp, Layer, PipelineFailure,
-    PipelineResult, SessionEngine, SessionEngineError, StageCache, StdlibPolicy, TargetMode, VPath,
-    diagnostics, egui, is_asm_path,
+    AssembledOutput, BuildError, BuildExecutor, BuildManifest, BuildSource, CompilationPipeline,
+    ConsoleStream, FullStackApp, Layer, PipelineResult, SessionEngine, SessionEngineError,
+    StageCache, TargetMode, VPath, diagnostics, egui,
 };
 
 impl FullStackApp {
@@ -309,34 +308,7 @@ impl FullStackApp {
             return;
         }
 
-        // HLL roots show display stages from run_full; raw asm roots skip the
-        // HLL front end and let the preview build below report their errors.
-        let mut result = if is_asm_path(&path) {
-            PipelineResult {
-                diagnostics: Vec::new(),
-                lex: None,
-                parse: None,
-                ir: None,
-                asm: None,
-                binary: None,
-                failure: None,
-            }
-        } else {
-            let mut pipeline = BuildExecutor::pipeline_for(&manifest);
-            pipeline.set_write_artifacts(false);
-            pipeline.set_current_source_path(Some(path.clone()));
-            let mut result = pipeline.run_full(&source, &[]);
-            result.binary = None;
-            result.failure = None;
-            result
-        };
-
-        if !result.has_errors() {
-            match self.build_preview_binary(&manifest, &path, &source) {
-                Ok(binary) => result.binary = Some(binary),
-                Err(error) => result.failure = Some(error),
-            }
-        }
+        let result = self.build_preview(&manifest, &path, &source);
         self.stage_cache = Some(StageCache {
             path,
             source,
@@ -346,49 +318,19 @@ impl FullStackApp {
 
     // Reuses the cached per-mode stdlib and the live root buffer so the preview
     // link matches reality.
-    pub(super) fn build_preview_binary(
+    pub(super) fn build_preview(
         &mut self,
         manifest: &BuildManifest,
         path: &str,
         source: &str,
-    ) -> Result<BinaryOutput, PipelineFailure> {
-        let stdlib_mode = match manifest.stdlib {
-            StdlibPolicy::None => None,
-            StdlibPolicy::ForTarget => Some(manifest.target),
-            StdlibPolicy::Explicit(mode) => Some(mode),
-        };
-
+    ) -> PipelineResult {
         let mut manifest = manifest.clone();
-        // Build from the live editor buffer, not the on-disk file.
-        manifest.root = BuildSource::inline_with_path(
-            manifest.name.clone(),
-            source.to_owned(),
-            std::path::PathBuf::from(path),
-        );
+        let name = match &manifest.root {
+            BuildSource::Inline { name, .. } | BuildSource::Path { name, .. } => name.clone(),
+        };
+        manifest.root = BuildSource::inline_with_path(name, source, path);
         manifest.write_artifacts = false;
-        // Inject the cached stdlib objects instead of recompiling them each keystroke.
-        manifest.stdlib = StdlibPolicy::None;
-        if let Some(mode) = stdlib_mode {
-            let stdlib = self
-                .stdlib_objects_for(mode)
-                .ok_or_else(|| PipelineFailure::Build("stdlib build failed".to_owned()))?
-                .to_vec();
-            manifest.extra_objects = stdlib
-                .into_iter()
-                .map(|(name, assembled)| BuildObject { name, assembled })
-                .collect();
-        }
-
-        match BuildExecutor::build(&manifest) {
-            Ok(artifacts) => Ok(BinaryOutput {
-                assembled: artifacts.linked,
-            }),
-            Err(BuildError::Compile(
-                full_stack::compilation_pipeline::CompilationError::Codegen(error),
-            )) => Err(PipelineFailure::Codegen(error)),
-            Err(BuildError::Link(error)) => Err(PipelineFailure::Linker(error)),
-            Err(error) => Err(PipelineFailure::Build(error.to_string())),
-        }
+        BuildExecutor::preview(&manifest, |mode| self.stdlib_objects_for(mode))
     }
 
     pub(super) fn build_selected_config(&mut self, now: f64) {
@@ -421,20 +363,16 @@ impl FullStackApp {
     pub(super) fn stdlib_objects_for(
         &mut self,
         mode: TargetMode,
-    ) -> Option<&[(String, AssembledOutput)]> {
-        if !self.stdlib_objects.iter().any(|(m, _)| *m == mode) {
-            match CompilationPipeline::compile_stdlib_objects(mode) {
-                Ok(objects) => self.stdlib_objects.push((mode, objects)),
-                Err(err) => {
-                    self.status_message = Some(format!("stdlib build failed: {err}"));
-                    return None;
-                }
-            }
+    ) -> Result<Vec<(String, AssembledOutput)>, full_stack::compilation_pipeline::CompilationError>
+    {
+        if let Some((_, objects)) = self.stdlib_objects.iter().find(|(m, _)| *m == mode) {
+            return Ok(objects.clone());
         }
-        self.stdlib_objects
-            .iter()
-            .find(|(m, _)| *m == mode)
-            .map(|(_, objects)| objects.as_slice())
+        let objects = CompilationPipeline::compile_stdlib_objects(mode).inspect_err(|err| {
+            self.status_message = Some(format!("stdlib build failed: {err}"));
+        })?;
+        self.stdlib_objects.push((mode, objects.clone()));
+        Ok(objects)
     }
 }
 

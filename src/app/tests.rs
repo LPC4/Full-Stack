@@ -51,6 +51,93 @@ fn demo_workspace_uses_the_application_storage_directory() {
     );
 }
 
+#[test]
+fn preview_matches_run_with_live_source_and_extra_object() {
+    let mut app = test_app(IdeWorkspace::new(Box::new(MemoryFs::new())).expect("workspace"));
+    let path = "live.hll";
+    let source = "main: () -> i32 { return 42 }";
+    let mut manifest = BuildManifest::hosted("live", "invalid saved source");
+    manifest.run_semantic_analysis = true;
+    let mut extra = CompilationPipeline::new()
+        .compile_modules(&[("helper", "helper: () -> i32 { return 7 }")])
+        .expect("compile extra object");
+    manifest.extra_objects.push(full_stack::build::BuildObject {
+        name: "helper".into(),
+        assembled: extra.pop().expect("helper object"),
+    });
+    let preview = app
+        .build_preview(&manifest, path, source)
+        .binary
+        .expect("preview");
+    manifest.root = BuildSource::inline_with_path("live", source, path);
+    let run = BuildExecutor::build(&manifest).expect("run");
+    let base = BuildExecutor::pipeline_for(&manifest).effective_load_base();
+    assert!(preview.assembled.has_symbol("helper"));
+    assert_eq!(preview.assembled.to_elf(base), run.linked.to_elf(base));
+}
+
+#[test]
+fn preview_captures_mangled_root_once_and_preserves_errors() {
+    use full_stack::compilation_pipeline::PipelineMetrics;
+    let mut app = test_app(IdeWorkspace::new(Box::new(MemoryFs::new())).expect("workspace"));
+    app.stdlib_objects_for(TargetMode::Hosted)
+        .expect("warm stdlib");
+    let mut manifest = BuildManifest::hosted("root", "");
+    manifest.module_resolver = Some(std::rc::Rc::new(|name| {
+        (name == "dep").then(|| "export value: () -> i32 { return 7 }".to_owned())
+    }));
+    let source = r#"dep := import("dep")
+private_value: () -> i32 { return dep.value() }
+main: () -> i32 { return private_value() }"#;
+    let (preview, counts) =
+        PipelineMetrics::measure(|| app.build_preview(&manifest, "root.hll", source));
+    assert_eq!(
+        (
+            counts.lowerings,
+            counts.codegen,
+            counts.assemblies,
+            counts.links
+        ),
+        (2, 2, 2, 1)
+    );
+    assert!(preview.lex.is_some() && preview.parse.is_some());
+    assert!(
+        preview
+            .ir
+            .expect("root IR")
+            .display
+            .contains("root__private_value")
+    );
+    let asm = preview.asm.expect("root assembly").display;
+    assert!(asm.contains("root__private_value") && asm.contains("dep__value"));
+    assert!(
+        preview
+            .binary
+            .expect("linked root")
+            .assembled
+            .has_symbol("root__private_value")
+    );
+
+    let invalid = app.build_preview(&manifest, "root.hll", "main: () -> i32 { return ) }");
+    assert!(invalid.has_errors() && invalid.binary.is_none());
+    assert!(!invalid.has_failure());
+
+    manifest.module_resolver = Some(std::rc::Rc::new(|name| {
+        (name == "dep").then(|| "export value: () -> i32 { return unknown_symbol }".to_owned())
+    }));
+    let broken_dep = app.build_preview(&manifest, "root.hll", source);
+    assert!(broken_dep.has_failure() && broken_dep.binary.is_none());
+    assert!(!broken_dep.has_errors() && broken_dep.ir.is_some());
+
+    manifest.import_closure = full_stack::build::ImportClosurePolicy::Disabled;
+    let (unlinked, counts) = PipelineMetrics::measure(|| {
+        app.build_preview(&manifest, "root.hll", "other: () -> i32 { return 1 }")
+    });
+    assert_eq!((counts.lowerings, counts.links), (1, 1));
+    assert!(unlinked.has_failure() && unlinked.binary.is_none());
+    assert!(unlinked.ir.is_some() && unlinked.asm.is_some());
+}
+
 // A hosted preview must resolve `_start`->`main`, and a kernel preview must link
 // against the kernel stdlib (`_kernel_start`/`kmain`) with no phantom undefined `main`.
 #[test]
@@ -59,7 +146,8 @@ fn preview_links_hosted_and_kernel_without_phantom_main() {
 
     let hosted = BuildManifest::hosted("prev_hosted", "main: () -> i32 { return 0 }");
     let hosted_bin = app
-        .build_preview_binary(&hosted, "prev_hosted.hll", "main: () -> i32 { return 0 }")
+        .build_preview(&hosted, "prev_hosted.hll", "main: () -> i32 { return 0 }")
+        .binary
         .expect("hosted preview links");
     assert!(hosted_bin.assembled.has_symbol("main"));
 
@@ -70,7 +158,8 @@ fn preview_links_hosted_and_kernel_without_phantom_main() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/os-runtime/kernel/core/my_kernel.hll");
     let source = fs::read_to_string(&root).expect("read kernel root");
     let kernel_bin = app
-        .build_preview_binary(&manifest, &root.display().to_string(), &source)
+        .build_preview(&manifest, &root.display().to_string(), &source)
+        .binary
         .expect("kernel preview links without phantom main");
     assert!(kernel_bin.assembled.has_symbol("kmain"));
 }

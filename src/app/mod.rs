@@ -35,12 +35,8 @@ mod top_bar;
 use crate::ui::{Layer, spine, theme};
 use asm_to_binary::AssembledOutput;
 use eframe::egui;
-use full_stack::build::{
-    BuildError, BuildExecutor, BuildManifest, BuildObject, BuildSource, StdlibPolicy, is_asm_path,
-};
-use full_stack::compilation_pipeline::{
-    BinaryOutput, CompilationPipeline, PipelineFailure, PipelineResult, TargetMode,
-};
+use full_stack::build::{BuildError, BuildExecutor, BuildManifest, BuildSource};
+use full_stack::compilation_pipeline::{CompilationPipeline, PipelineResult, TargetMode};
 use full_stack::runconfig::{BuildRef, RunConfig, RunKind};
 use full_stack::session::{
     LiveMachine, MachineState, SessionEngine, SessionEngineError, VmExecutionResult,

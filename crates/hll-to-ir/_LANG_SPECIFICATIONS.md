@@ -634,6 +634,14 @@ The mechanisms above are the target. Current status:
   `external`. Imports required by that interface propagate recursively and resolve in the scope
   of the module that declared them; implementation-only imports do not propagate. The in-VM `cc`
   toolchain and the raw `HllCompiler` path do not resolve imports; the import decl is inert there.
+- During interface resolution the host parses the importer once and each dependency once
+  per visit. Queries borrow a `ParsedModule` until final interface rendering consumes it
+  to rewrite qualified names. No parsed state is retained across builds.
+  `hll_to_ir::imports::import_parse_count()` counts import-query parse attempts on the
+  current thread, including failures. The main compiler reports parser and IR lowering
+  attempts separately via `HllCompiler::stage_counts()`. The host's `PipelineMetrics::measure`
+  includes nested synchronous builds on that thread and sums successful object and linked
+  section bytes before serialization. Timing covers the whole measured operation.
 - Qualified `alias := import(path)` is implemented for value, call, const, and type exports:
   the pipeline resolves each module binding, prepends its interface, and passes the alias's
   exported names to the compiler, which rewrites `alias.member`, `alias.member(args)`, and

@@ -20,6 +20,7 @@ mod fs_image;
 mod imports;
 #[cfg(test)]
 mod imports_tests;
+mod metrics;
 mod result;
 
 use artifacts::sanitize_artifact_component;
@@ -31,6 +32,7 @@ use imports::normalize_lexical;
 use imports::{
     bundled_module_path, mark_all_defined_symbols_global, programs_module_resolver, source_identity,
 };
+pub use metrics::PipelineMetrics;
 pub use result::*;
 
 pub const DEFAULT_ARTIFACT_DIRECTORY: &str = "out";
@@ -244,55 +246,9 @@ impl CompilationPipeline {
     pub fn compile(&self, source: &str) -> Result<CompilationResult, CompilationError> {
         log::info!("Starting compilation pipeline");
 
-        let resolved = self
-            .resolve_modules(source)
+        let out = self
+            .lower(source, false)
             .map_err(CompilationError::DiagnosticErrors)?;
-        let compiler = HllCompiler::new(CompileConfig {
-            target: self.target_mode,
-            strict: self.run_semantic_analysis,
-            string_prefix: self.string_prefix.clone(),
-            type_prelude: self.type_prelude.clone(),
-            source_prelude: resolved.prelude,
-            module_aliases: resolved.aliases,
-            module_mangle_prefix: self
-                .mangle_modules
-                .then(|| self.current_module_prefix.clone())
-                .flatten(),
-            source_file: self.config_source_file(),
-        })
-        .without_debug_artifacts();
-
-        let mut out = compiler
-            .compile(source)
-            .map_err(CompilationError::DiagnosticErrors)?;
-        optimize_ir(&mut out.ir, self.optimize);
-
-        // Entry-point presence check for freestanding builds.
-        // Kernel mode skips this: `_kernel_start` is provided by the kernel stdlib, not user code.
-        if self.target_mode == TargetMode::Freestanding {
-            let entry = self.effective_entry_point();
-            let entry_defined = out.ir.functions.iter().any(|f| f.name == entry);
-            if !entry_defined && entry != "_start" && entry != "main" {
-                let mut warnings = out.diagnostics.clone();
-                warnings.push(
-                    Diagnostic::new(
-                        DiagnosticLevel::Warning,
-                        format!(
-                            "configured entry point `{entry}` is not defined as an HLL function"
-                        ),
-                    )
-                    .with_note(
-                        "if the entry point is defined via an `asm { }` label, \
-                         this warning can be ignored",
-                    ),
-                );
-                return Ok(CompilationResult {
-                    ir_program: out.ir,
-                    diagnostics: warnings,
-                });
-            }
-        }
-
         let stem = self
             .artifact_stem
             .borrow()
@@ -308,28 +264,12 @@ impl CompilationPipeline {
         })
     }
 
-    /// Run all pipeline stages, returning typed per-stage outputs. `stdlib_objects`
-    /// is empty when compiling stdlib or kernel sources standalone.
-    #[track_caller]
-    pub fn run_full(
+    fn lower(
         &self,
         source: &str,
-        stdlib_objects: &[(&str, &AssembledOutput)],
-    ) -> PipelineResult {
-        let resolved = match self.resolve_modules(source) {
-            Ok(resolved) => resolved,
-            Err(diagnostics) => {
-                return PipelineResult {
-                    diagnostics,
-                    lex: None,
-                    parse: None,
-                    ir: None,
-                    asm: None,
-                    binary: None,
-                    failure: None,
-                };
-            }
-        };
+        capture_debug: bool,
+    ) -> Result<hll_to_ir::HllOutput, Vec<Diagnostic>> {
+        let resolved = self.resolve_modules(source)?;
         let compiler = HllCompiler::new(CompileConfig {
             target: self.target_mode,
             strict: self.run_semantic_analysis,
@@ -343,25 +283,13 @@ impl CompilationPipeline {
                 .flatten(),
             source_file: self.config_source_file(),
         });
-
-        let mut out = match compiler.compile(source) {
-            Ok(out) => out,
-            Err(diags) => {
-                return PipelineResult {
-                    diagnostics: diags,
-                    lex: None,
-                    parse: None,
-                    ir: None,
-                    asm: None,
-                    binary: None,
-                    failure: None,
-                };
-            }
+        let compiler = if capture_debug {
+            compiler
+        } else {
+            compiler.without_debug_artifacts()
         };
+        let mut out = compiler.compile(source)?;
         optimize_ir(&mut out.ir, self.optimize);
-
-        let mut diagnostics = out.diagnostics;
-
         // Entry-point presence check for freestanding builds.
         // Kernel mode skips this: `_kernel_start` is provided by the kernel stdlib, not user code.
         if self.target_mode == TargetMode::Freestanding {
@@ -370,7 +298,7 @@ impl CompilationPipeline {
                 && entry != "_start"
                 && entry != "main"
             {
-                diagnostics.push(
+                out.diagnostics.push(
                     Diagnostic::new(
                         DiagnosticLevel::Warning,
                         format!(
@@ -385,6 +313,61 @@ impl CompilationPipeline {
             }
         }
 
+        Ok(out)
+    }
+
+    /// Run all pipeline stages, returning typed per-stage outputs. `stdlib_objects`
+    /// is empty when compiling stdlib or kernel sources standalone.
+    #[track_caller]
+    pub fn run_full(
+        &self,
+        source: &str,
+        stdlib_objects: &[(&str, &AssembledOutput)],
+    ) -> PipelineResult {
+        let mut result = self.run_to_assembly(source);
+        let Some(asm) = &result.asm else {
+            return result;
+        };
+        let user_stem = self
+            .current_artifact_stem()
+            .unwrap_or_else(|| self.default_artifact_stem(Location::caller(), "user", source));
+        let user_obj = match self.assemble_named(&user_stem, &asm.tokens) {
+            Ok(obj) => obj,
+            Err(error) => {
+                result.failure = Some(PipelineFailure::Assembler(error));
+                return result;
+            }
+        };
+        // Link the user object against the pre-built stdlib objects (compiled as
+        // separate translation units; no source concatenation).
+        let mut modules: Vec<(&str, &AssembledOutput)> = stdlib_objects.to_vec();
+        modules.push(("user", &user_obj));
+
+        match self.link_assembled_objects_named(&user_stem, &modules) {
+            Ok(assembled) => result.binary = Some(BinaryOutput { assembled }),
+            Err(error) => result.failure = Some(PipelineFailure::Linker(error)),
+        }
+        result
+    }
+
+    /// Capture display stages without assembling or linking a standalone root.
+    #[track_caller]
+    pub fn run_to_assembly(&self, source: &str) -> PipelineResult {
+        let out = match self.lower(source, true) {
+            Ok(out) => out,
+            Err(diags) => {
+                return PipelineResult {
+                    diagnostics: diags,
+                    lex: None,
+                    parse: None,
+                    ir: None,
+                    asm: None,
+                    binary: None,
+                    failure: None,
+                };
+            }
+        };
+        let diagnostics = out.diagnostics;
         let lex = Some(LexOutput {
             display: out.tokens_display,
         });
@@ -419,48 +402,17 @@ impl CompilationPipeline {
                 };
             }
         };
-        let asm = Some(AsmOutput {
-            tokens: user_tokens.clone(),
-            display: asm_text,
-        });
-
-        let user_stem = self.current_artifact_stem().unwrap_or_else(|| {
-            self.default_artifact_stem(Location::caller(), "user", &out.ir.to_string())
-        });
-
-        let user_obj = match self.assemble_named(&user_stem, &user_tokens) {
-            Ok(obj) => obj,
-            Err(e) => {
-                return PipelineResult {
-                    diagnostics,
-                    lex,
-                    parse,
-                    ir,
-                    asm,
-                    binary: None,
-                    failure: Some(PipelineFailure::Assembler(e)),
-                };
-            }
-        };
-
-        // Link the user object against the pre-built stdlib objects (compiled as
-        // separate translation units; no source concatenation).
-        let mut modules: Vec<(&str, &AssembledOutput)> = stdlib_objects.to_vec();
-        modules.push(("user", &user_obj));
-
-        let (binary, failure) = match self.link_assembled_objects_named(&user_stem, &modules) {
-            Ok(assembled) => (Some(BinaryOutput { assembled }), None),
-            Err(e) => (None, Some(PipelineFailure::Linker(e))),
-        };
-
         PipelineResult {
             diagnostics,
             lex,
             parse,
             ir,
-            asm,
-            binary,
-            failure,
+            asm: Some(AsmOutput {
+                tokens: user_tokens,
+                display: asm_text,
+            }),
+            binary: None,
+            failure: None,
         }
     }
 
@@ -477,6 +429,7 @@ impl CompilationPipeline {
         &self,
         ir: &IrProgram,
     ) -> Result<(String, Vec<RvInstruction>), CodegenError> {
+        metrics::CODEGEN.set(metrics::CODEGEN.get().wrapping_add(1));
         let mut compiler = CompilerRv64::new();
         compiler.set_peephole(self.peephole);
         compiler.set_register_allocation(self.register_allocation);
@@ -508,6 +461,7 @@ impl CompilationPipeline {
         stem: &str,
         tokens: &[RvInstruction],
     ) -> Result<AssembledOutput, AssemblerError> {
+        metrics::ASSEMBLIES.set(metrics::ASSEMBLIES.get().wrapping_add(1));
         let mut assembled = Assembler::assemble(tokens)?;
         let entry = self.effective_entry_point();
         if assembled.has_symbol(entry) {
@@ -523,6 +477,11 @@ impl CompilationPipeline {
             &stem,
             ".o",
             &assembled.to_object(&format!("{stem}.o")),
+        );
+        metrics::OBJECT_BYTES.set(
+            metrics::OBJECT_BYTES
+                .get()
+                .wrapping_add(assembled.total_bytes() as u64),
         );
         Ok(assembled)
     }
@@ -554,6 +513,7 @@ impl CompilationPipeline {
         stem: &str,
         modules: &[(&str, &AssembledOutput)],
     ) -> Result<AssembledOutput, LinkerError> {
+        metrics::LINKS.set(metrics::LINKS.get().wrapping_add(1));
         let mut out = ObjectLinker::link(modules)?;
         let layout = self.effective_link_layout();
         if layout.emit_layout_symbols {
@@ -567,6 +527,11 @@ impl CompilationPipeline {
             &format!("total_{stem}"),
             ".elf",
             &out.to_elf_with_entry(self.effective_load_base(), self.effective_entry_point()),
+        );
+        metrics::LINKED_BYTES.set(
+            metrics::LINKED_BYTES
+                .get()
+                .wrapping_add(out.total_bytes() as u64),
         );
         Ok(out)
     }
@@ -609,6 +574,53 @@ impl CompilationPipeline {
         primary_name: &str,
         primary_src: &str,
     ) -> Result<Vec<(String, AssembledOutput)>, CompilationError> {
+        self.compile_closure(primary_name, primary_src, None)
+    }
+
+    pub(crate) fn compile_unit_tokens<'a>(
+        &self,
+        source: &str,
+        stages: Option<&'a mut PipelineResult>,
+    ) -> Result<std::borrow::Cow<'a, [RvInstruction]>, CompilationError> {
+        if let Some(stages) = stages {
+            *stages = self.run_to_assembly(source);
+            if let Some(asm) = &stages.asm {
+                return Ok(std::borrow::Cow::Borrowed(&asm.tokens));
+            }
+            if let Some(PipelineFailure::Codegen(error)) = &stages.failure {
+                return Err(CompilationError::Codegen(error.clone()));
+            }
+            return Err(CompilationError::DiagnosticErrors(
+                stages.diagnostics.clone(),
+            ));
+        }
+        let result = self.compile(source)?;
+        let (_, tokens) = self
+            .compile_ir_to_assembly_with_tokens(&result.ir_program)
+            .map_err(CompilationError::Codegen)?;
+        Ok(std::borrow::Cow::Owned(tokens))
+    }
+
+    pub(crate) fn compile_closure(
+        &mut self,
+        primary_name: &str,
+        primary_src: &str,
+        mut stages: Option<&mut PipelineResult>,
+    ) -> Result<Vec<(String, AssembledOutput)>, CompilationError> {
+        let result = self.compile_closure_units(primary_name, primary_src, &mut stages);
+        // Discovery or a dependency may fail before the root can report its own spans.
+        if let Some(display) = stages {
+            *display = self.run_to_assembly(primary_src);
+        }
+        result
+    }
+
+    fn compile_closure_units(
+        &mut self,
+        primary_name: &str,
+        primary_src: &str,
+        stages: &mut Option<&mut PipelineResult>,
+    ) -> Result<Vec<(String, AssembledOutput)>, CompilationError> {
         let mut order: Vec<(String, String, Option<PathBuf>)> = Vec::new();
         let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut stack: Vec<String> = Vec::new();
@@ -624,33 +636,34 @@ impl CompilationPipeline {
             &mut stack_keys,
             &mut stack_sources,
         )?;
-
         let saved_source_path = self.current_source_path.clone();
         let saved_mangle = self.mangle_modules;
         let saved_prefix = self.current_module_prefix.clone();
         self.mangle_modules = self.mangle_in_closure;
-        let mut objects = Vec::with_capacity(order.len());
-        for (module_name, source, source_path) in &order {
-            self.set_artifact_stem(Some(module_name.clone()));
-            self.current_source_path = source_path.clone();
-            self.current_module_prefix =
-                Some(Self::module_prefix(module_name, source_path.as_deref()));
-            let compile_result = self.compile(source)?;
-            let (_, tokens) = self
-                .compile_ir_to_assembly_with_tokens(&compile_result.ir_program)
-                .map_err(CompilationError::Codegen)?;
-            let assembled = self
-                .assemble_named(module_name, &tokens)
-                .map_err(|e| CompilationError::FreestandingErrors(vec![e.message]))?;
-            objects.push(assembled);
-        }
+        let objects = order
+            .iter()
+            .map(|(module_name, source, source_path)| {
+                self.set_artifact_stem(Some(module_name.clone()));
+                self.current_source_path = source_path.clone();
+                self.current_module_prefix =
+                    Some(Self::module_prefix(module_name, source_path.as_deref()));
+                let display = if module_name == primary_name {
+                    stages.take()
+                } else {
+                    None
+                };
+                let tokens = self.compile_unit_tokens(source, display)?;
+                self.assemble_named(module_name, &tokens)
+                    .map_err(|e| CompilationError::FreestandingErrors(vec![e.message]))
+            })
+            .collect::<Result<Vec<_>, _>>();
         self.current_source_path = saved_source_path;
         self.mangle_modules = saved_mangle;
         self.current_module_prefix = saved_prefix;
         Ok(order
             .into_iter()
             .map(|(name, _, _)| name)
-            .zip(objects)
+            .zip(objects?)
             .collect())
     }
 
@@ -669,6 +682,14 @@ impl CompilationPipeline {
         if visited.contains(name) {
             return Ok(());
         }
+        let module = hll_to_ir::imports::ParsedModule::parse(source)
+            .map_err(|msg| CompilationError::FreestandingErrors(vec![msg]))?;
+        // Header-only dependencies contribute an interface but no object.
+        if !stack.is_empty() && !module.defines_code() {
+            return Ok(());
+        }
+        let module_imports = module.module_imports();
+        drop(module);
         let identity = source_identity(name, source_path.as_deref());
         if stack.iter().any(|m| m == name)
             || stack_keys.iter().any(|key| key == &identity)
@@ -687,8 +708,6 @@ impl CompilationPipeline {
         stack_keys.push(identity);
         stack_sources.push(source.to_owned());
 
-        let module_imports = hll_to_ir::imports::collect_module_imports(source)
-            .map_err(|msg| CompilationError::FreestandingErrors(vec![msg]))?;
         for (_alias, path) in module_imports {
             let resolved = self
                 .resolve_module_source(&path, source_path.as_deref())
@@ -699,12 +718,7 @@ impl CompilationPipeline {
                         "cannot resolve import(\"{path}\"): no module named `{key}`"
                     )])
                 })?;
-            // Stdlib modules are precompiled separately; header-only modules (e.g. `layout`)
-            // produce no object and reach the importer through the prepended interface.
-            if resolved.is_stdlib
-                || !hll_to_ir::imports::defines_code(&resolved.source)
-                    .map_err(|msg| CompilationError::FreestandingErrors(vec![msg]))?
-            {
+            if resolved.is_stdlib {
                 continue;
             }
             self.collect_import_closure(
@@ -743,6 +757,7 @@ impl CompilationPipeline {
             }
             .to_owned(),
         ));
+        metrics::STDLIB_BUILDS.set(metrics::STDLIB_BUILDS.get().wrapping_add(1));
         let modules = hll_to_ir::stdlib::get_stdlib_modules_for_mode(mode);
         let mut objects = Vec::with_capacity(modules.len());
         for (module_name, source) in &modules {
@@ -780,6 +795,29 @@ impl CompilationPipeline {
 #[cfg(test)]
 mod pipeline_tests {
     use super::*;
+
+    #[test]
+    fn display_stages_stop_before_assembly_and_match_full_output() {
+        let pipeline = CompilationPipeline::new();
+        let source = "main: () -> i32 { return 7 }";
+        let (display, metrics) = PipelineMetrics::measure(|| pipeline.run_to_assembly(source));
+        assert_eq!((metrics.assemblies, metrics.links), (0, 0));
+        assert_eq!(
+            (metrics.compiler_parses, metrics.lowerings, metrics.codegen),
+            (1, 1, 1)
+        );
+        let (full, metrics) = PipelineMetrics::measure(|| pipeline.run_full(source, &[]));
+        assert_eq!((metrics.assemblies, metrics.links), (1, 1));
+        assert_eq!(
+            display.ir.expect("display ir stage").display,
+            full.ir.expect("full ir stage").display
+        );
+        assert_eq!(
+            display.asm.expect("display asm stage").display,
+            full.asm.expect("full asm stage").display
+        );
+        assert!(full.binary.is_some());
+    }
 
     #[test]
     fn artifact_writes_are_opt_in() {

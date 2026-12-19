@@ -2,8 +2,8 @@ use asm_to_binary::assembler::Assembler;
 use asm_to_binary::rv_instruction::RvInstruction;
 use riscv_model::InstructionId;
 use virtual_machine::cpu::retirement::RETIRE_EVENT_VERSION;
-use virtual_machine::cpu::{TrapStage, traps};
-use virtual_machine::{FunctionalMachine, FunctionalStepOutcome, RunOutcome};
+use virtual_machine::cpu::{StepOutcome, TrapStage, traps};
+use virtual_machine::{FunctionalMachine, FunctionalStepOutcome, RunOutcome, VirtualMachine};
 
 fn assemble(source: &str) -> asm_to_binary::AssembledOutput {
     let tokens = source
@@ -21,6 +21,80 @@ fn assemble(source: &str) -> asm_to_binary::AssembledOutput {
         })
         .collect::<Vec<_>>();
     Assembler::assemble(&tokens).expect("assembly should succeed")
+}
+
+#[test]
+fn seeded_integer_retirement_matches_pipeline() {
+    for seed in [0_u32, 0x8000_0000, 0xdead_beef] {
+        compare_integer_retirements(seed);
+    }
+}
+
+fn compare_integer_retirements(seed: u32) {
+    let output = assemble(&format!(
+        "
+        .section .text
+        .globl _start
+        _start:
+            li a0, {seed}
+            addi t0, zero, 8
+        mix:
+            slli t1, a0, 13
+            add a0, a0, t1
+            srli t1, a0, 7
+            add a0, a0, t1
+            sd a0, -8(sp)
+            ld t2, -8(sp)
+            add a0, t2, t0
+            addi t0, t0, -1
+            bne t0, zero, mix
+            ecall
+        "
+    ));
+    let mut reference = FunctionalMachine::new(&output);
+    let mut pipeline = VirtualMachine::new(&output);
+    for step in 0..100 {
+        let context = format!("seed {seed:#x}, step {step}");
+        let outcome = reference.step().expect(&context);
+        let FunctionalStepOutcome::Continue(event) = outcome else {
+            panic!("{context}: unexpected halt");
+        };
+        if event.instruction == Some(InstructionId::Ecall) {
+            let expected = (1..=8).rev().fold(u64::from(seed), |value, count| {
+                let scaled = value.wrapping_mul(8193);
+                scaled.wrapping_add(scaled >> 7).wrapping_add(count)
+            });
+            assert_eq!(pipeline.peek_reg(10), expected, "{context}: final a0");
+            return;
+        }
+        assert!(event.retired, "{context}: {event:?}");
+        for _ in 0..100 {
+            assert_eq!(
+                pipeline.step().expect(&context),
+                StepOutcome::Continue,
+                "{context}"
+            );
+            if pipeline.insns_retired() > step {
+                break;
+            }
+        }
+        assert_eq!(pipeline.insns_retired(), step + 1, "{context}: {event:?}");
+        let wb_pc = pipeline.pipeline_snapshot().stages[4].map(|(pc, _)| pc);
+        assert_eq!(wb_pc, Some(event.pc), "{context}: {event:?}");
+        assert_eq!(
+            pipeline.architectural_state().pc(),
+            event.next_pc,
+            "{context}: {event:?}"
+        );
+        for index in 0..32 {
+            assert_eq!(
+                pipeline.peek_reg(index),
+                reference.architectural_state().registers().read_x(index),
+                "{context}: x{index}, {event:?}"
+            );
+        }
+    }
+    panic!("seed {seed:#x}: reference never reached ecall");
 }
 
 #[test]
