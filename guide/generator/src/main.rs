@@ -24,13 +24,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 // The header, palette and faces the Guide has in common with the IDE.
-const SHARED_THEME_FILES: [&str; 6] = [
+const SHARED_THEME_FILES: [&str; 7] = [
     "theme/github-dark.css",
     "theme/header.css",
-    "assets/fonts/Inter.ttf",
-    "assets/fonts/Inter-Italic.ttf",
-    "assets/fonts/IBMPlexMono-Regular.ttf",
-    "assets/fonts/IBMPlexMono-Medium.ttf",
+    "assets/fonts/IBMPlexSans-Regular.woff2",
+    "assets/fonts/IBMPlexSans-Italic.woff2",
+    "assets/fonts/IBMPlexSans-SemiBold.woff2",
+    "assets/fonts/IBMPlexMono-Regular.woff2",
+    "assets/fonts/IBMPlexMono-SemiBold.woff2",
 ];
 
 const USAGE: &str = "usage: full_stack_guide <build|serve> [--root DIR] [--out DIR] [--port N]\n\
@@ -138,6 +139,17 @@ fn publish_theme(root: &Path, out: &Path) -> Result<usize, String> {
     Ok(copied + SHARED_THEME_FILES.len())
 }
 
+// The Guide and the IDE are siblings; the root only forwards to one of them.
+fn publish_root(output: &Path) -> Result<(), String> {
+    for (name, body) in [
+        ("index.html", include_str!("site/index.html")),
+        ("sw.js", include_str!("site/sw.js")),
+    ] {
+        std::fs::write(output.join(name), body).map_err(|e| format!("cannot write {name}: {e}"))?;
+    }
+    Ok(())
+}
+
 fn publish_icons(repo_root: &Path, output: &Path) -> Result<(), String> {
     let app_icon = repo_root.join("assets/icon/icon.png");
     for name in ["favicon.ico", "apple-touch-icon.png"] {
@@ -165,7 +177,8 @@ fn write_summary(root: &Path, pages: &[Page]) -> std::io::Result<()> {
     std::fs::write(root.join("src/SUMMARY.toml"), out)
 }
 
-fn build_preview_ide(repo_root: &Path, output: &Path) -> Result<(), String> {
+fn build_preview_ide(repo_root: &Path, site: &Path) -> Result<(), String> {
+    let output = &site.join("ide");
     let marker = output.join(".full-stack-guide-preview.stamp");
     let bundle = output.join("full_stack_bg.wasm");
     let sources = [
@@ -192,7 +205,7 @@ fn build_preview_ide(repo_root: &Path, output: &Path) -> Result<(), String> {
 
     println!("building browser IDE with Trunk...");
     let status = Command::new("trunk")
-        .args(["build", "--release", "--public-url", "/", "--dist"])
+        .args(["build", "--release", "--public-url", "/ide/", "--dist"])
         .arg(output)
         .current_dir(repo_root)
         .status()
@@ -306,6 +319,7 @@ fn run() -> Result<(), String> {
     let figure_files = copy_figures(&figures, &guide_out.join("figures"))
         .map_err(|e| format!("cannot copy figures: {e}"))?;
     let source_files = catalog.publish(&source_out)?;
+    publish_root(&staging.root)?;
     publish_icons(repo_root, &staging.root)?;
 
     if !missing_figures.is_empty() {

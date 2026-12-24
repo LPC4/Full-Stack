@@ -101,6 +101,7 @@ fn palette_body(
         ui.add_space(metrics::PANEL_INSET_X);
         let edit = ui.add(
             egui::TextEdit::singleline(&mut state.query)
+                .margin(metrics::FIELD_MARGIN)
                 .id_salt("quick_open_query")
                 .font(egui::TextStyle::Monospace)
                 .hint_text(theme::ui("Type a file name", theme::TEXT_FAINT))

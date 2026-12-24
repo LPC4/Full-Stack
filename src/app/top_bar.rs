@@ -4,10 +4,12 @@ use crate::ui::theme::icons;
 use eframe::egui;
 use full_stack::session::MachineState;
 
-const TOP_BAR_CONTROL_HEIGHT: f32 = 28.0;
+const TOP_BAR_CONTROL_HEIGHT: f32 = 24.0;
 const GAP: f32 = 4.0;
-const ICON_WIDTH: f32 = 28.0;
+const ICON_WIDTH: f32 = 30.0;
 const GROUP_GAP: f32 = 12.0;
+const TARGET_WIDTH: f32 = 240.0;
+const TARGET_MIN_WIDTH: f32 = 160.0;
 const ACTION_WIDTH: f32 = 3.0 * ICON_WIDTH + 2.0 * GAP;
 const ACTIONS_WIDTH: f32 = 3.0 * ACTION_WIDTH + 2.0 * GAP;
 
@@ -15,32 +17,22 @@ impl FullStackApp {
     pub(super) fn top_bar(&mut self, ui: &mut egui::Ui, now: f64, narrow: bool) {
         let separate_target = ui.available_width() < 480.0;
         ui.spacing_mut().item_spacing = egui::vec2(GAP, 0.0);
-        // Only the target field and the primary action keep a fill at rest.
-        let idle = &mut ui.visuals_mut().widgets.inactive;
-        idle.weak_bg_fill = egui::Color32::TRANSPARENT;
-        idle.bg_stroke = egui::Stroke::NONE;
         ui.horizontal(|ui| {
             ui.set_height(metrics::TOP_BAR_HEIGHT);
-            ui.add_space(20.0 - metrics::PANEL_INSET_X);
-            product_header(ui, separate_target);
-            if separate_target {
-                ui.add_space(8.0);
-            } else {
-                // Workspace controls start here; without the rule Files reads as a third tab.
-                let (gap, _) = ui.allocate_exact_size(egui::vec2(21.0, 20.0), egui::Sense::hover());
-                ui.painter().vline(
-                    gap.center().x,
-                    gap.y_range(),
-                    egui::Stroke::new(1.0, theme::HAIRLINE),
-                );
-            }
+            surface_switch(ui);
+            ui.add_space(GROUP_GAP);
             ui.spacing_mut().interact_size.y = TOP_BAR_CONTROL_HEIGHT;
             self.open_folder_menu(ui);
+            let row = ui.max_rect();
+            let mut free = egui::Rangef::new(ui.cursor().left(), row.right());
             if separate_target {
                 self.target_controls(ui, false);
-            } else if !narrow {
-                self.session_bar(ui, now, false);
+                return;
             }
+            if !narrow {
+                free.max = self.session_bar(ui, now, false);
+            }
+            product_title(ui, row.y_range(), free);
         });
         if narrow {
             ui.horizontal(|ui| {
@@ -50,18 +42,20 @@ impl FullStackApp {
         }
     }
 
-    fn session_bar(&mut self, ui: &mut egui::Ui, now: f64, separate_target: bool) {
+    fn session_bar(&mut self, ui: &mut egui::Ui, now: f64, separate_target: bool) -> f32 {
+        let mut left = ui.max_rect().right();
         let compact = ui.available_width() < 550.0;
         ui.spacing_mut().interact_size.y = TOP_BAR_CONTROL_HEIGHT;
         if separate_target {
             ui.add_space((ui.available_width() - ACTIONS_WIDTH).max(0.0));
         } else {
             let width = ui.available_width() - ACTIONS_WIDTH - GROUP_GAP;
-            ui.allocate_ui_with_layout(
+            let target = ui.allocate_ui_with_layout(
                 egui::vec2(width, TOP_BAR_CONTROL_HEIGHT),
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| self.target_controls(ui, !compact),
             );
+            left = target.response.rect.left();
             ui.add_space(GROUP_GAP - GAP);
         }
         if self.machine_alive() {
@@ -69,10 +63,10 @@ impl FullStackApp {
         } else {
             self.launch_controls(ui, now);
         }
+        left
     }
 
     fn target_controls(&mut self, ui: &mut egui::Ui, show_unit: bool) {
-        let leading_space = (ui.available_width() - 300.0).max(0.0);
         let alive = self.machine_alive();
         if alive && show_unit {
             let unit = match self.step_unit {
@@ -85,9 +79,12 @@ impl FullStackApp {
                     .as_ref()
                     .is_some_and(|live| live.state == MachineState::Paused),
                 |ui| {
-                    ui.menu_button(format!("{unit} {}", icons::CARET_DOWN), |ui| {
-                        self.step_options(ui);
-                    })
+                    ui.menu_button(
+                        theme::ui(format!("{unit} {}", icons::CARET_DOWN), theme::TEXT),
+                        |ui| {
+                            self.step_options(ui);
+                        },
+                    )
                     .response
                     .on_hover_text("Step unit and count")
                 },
@@ -97,11 +94,22 @@ impl FullStackApp {
         }
         if alive
             && self.config_has_screen()
-            && ui.button("Screen").on_hover_text("Show screen").clicked()
+            && ui
+                .button(theme::ui("Screen", theme::TEXT))
+                .on_hover_text("Show screen")
+                .clicked()
         {
             self.screen_visible = Some(true);
         }
-        self.config_selector(ui, ui.available_width() - leading_space);
+        // Shrink before covering the centered title, but only to a readable width.
+        let free = ui.available_rect_before_wrap();
+        let beside_title = free.right() - title_span(ui).1;
+        let room = if beside_title >= TARGET_MIN_WIDTH {
+            beside_title
+        } else {
+            free.width()
+        };
+        self.config_selector(ui, room.min(TARGET_WIDTH));
     }
 
     fn open_folder_menu(&mut self, ui: &mut egui::Ui) {
@@ -177,8 +185,11 @@ impl FullStackApp {
         }
         ui.add_enabled_ui(paused, |ui| {
             if compact {
-                let step = egui::Button::new(format!("Step {}", icons::CARET_DOWN))
-                    .min_size(egui::vec2(ACTION_WIDTH, TOP_BAR_CONTROL_HEIGHT));
+                let step = egui::Button::new(theme::ui(
+                    format!("Step {}", icons::CARET_DOWN),
+                    theme::TEXT,
+                ))
+                .min_size(egui::vec2(ACTION_WIDTH, TOP_BAR_CONTROL_HEIGHT));
                 egui::containers::menu::MenuButton::from_button(step).ui(ui, |ui| {
                     self.step_options(ui);
                     ui.separator();
@@ -208,7 +219,7 @@ impl FullStackApp {
         }
         let mut stop = egui::text::LayoutJob::default();
         for (text, color) in [(icons::STOP, theme::DANGER), (" Stop", theme::TEXT)] {
-            let font = egui::FontId::proportional(theme::UI_TEXT_SIZE);
+            let font = theme::ui_font();
             stop.append(text, 0.0, egui::TextFormat::simple(font, color));
         }
         if ui
@@ -256,9 +267,6 @@ impl FullStackApp {
             egui::vec2(width, TOP_BAR_CONTROL_HEIGHT),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                let field = &mut ui.visuals_mut().widgets.inactive;
-                field.weak_bg_fill = theme::SURFACE;
-                field.bg_stroke = egui::Stroke::new(1.0, theme::HAIRLINE_SOFT);
                 egui::ComboBox::from_id_salt("run_config")
                     .icon(super::chrome::combo_caret)
                     .width(width)
@@ -285,50 +293,48 @@ impl FullStackApp {
     }
 }
 
-const HEADER_TEXT_SIZE: f32 = 14.0;
+const HEADER_TEXT_SIZE: f32 = 13.0;
+const TITLE_WIDTH: f32 = 78.0;
+// The Guide centers its header text above the bar's 1px border.
+const HEADER_TEXT_LIFT: f32 = 1.0;
 
 // Sizes come from theme/header.css, so switching to the Guide moves only the highlight.
-fn product_header(ui: &mut egui::Ui, compact: bool) {
+fn surface_switch(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing.x = 0.0;
-    if !compact {
-        let (rect, resp) = ui.allocate_exact_size(
-            egui::vec2(72.0, TOP_BAR_CONTROL_HEIGHT),
-            egui::Sense::hover(),
-        );
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, "Full stack"));
-        let galley = header_text(ui, "Full stack", theme::TEXT_STRONG, 600.0);
-        let top = rect.center().y - galley.size().y / 2.0;
-        ui.painter()
-            .galley(egui::pos2(rect.left(), top), galley, theme::TEXT_STRONG);
-        ui.add_space(12.0);
-    }
-    if surface_tab(ui, "Guide", 58.0, false)
+    if surface_tab(ui, "Guide", 64.0, false)
         .on_hover_text("Switch to the Guide tab")
         .clicked()
     {
         open_guide(ui.ctx());
     }
-    ui.add_space(4.0);
-    surface_tab(ui, "IDE", 44.0, true);
+    surface_tab(ui, "IDE", 48.0, true);
     ui.spacing_mut().item_spacing.x = GAP;
 }
 
-fn header_text(
-    ui: &egui::Ui,
-    text: &str,
-    color: egui::Color32,
-    weight: f32,
-) -> std::sync::Arc<egui::Galley> {
-    let text = egui::RichText::new(text)
-        .size(HEADER_TEXT_SIZE)
-        .color(color)
-        .variation(b"wght", weight);
-    egui::WidgetText::from(text).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Extend),
-        f32::INFINITY,
-        egui::TextStyle::Body,
-    )
+// The stretch of the bar the title needs clear, side gaps included.
+fn title_span(ui: &egui::Ui) -> (f32, f32) {
+    let center = ui.ctx().content_rect().center().x;
+    let half = TITLE_WIDTH / 2.0 + GROUP_GAP;
+    (center - half, center + half)
+}
+
+// Centered on the window like the Guide's; it gives way when the controls need the room.
+fn product_title(ui: &egui::Ui, row: egui::Rangef, free: egui::Rangef) {
+    let (left, right) = title_span(ui);
+    if free.min > left || free.max < right {
+        return;
+    }
+    let galley = header_text(ui, "Full stack", theme::strong_font(HEADER_TEXT_SIZE));
+    let top = row.center() - galley.size().y / 2.0 - HEADER_TEXT_LIFT;
+    ui.painter().galley(
+        egui::pos2(left + GROUP_GAP, top),
+        galley,
+        theme::TEXT_STRONG,
+    );
+}
+
+fn header_text(ui: &egui::Ui, text: &str, font: egui::FontId) -> std::sync::Arc<egui::Galley> {
+    ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, egui::Color32::PLACEHOLDER))
 }
 
 fn surface_tab(ui: &mut egui::Ui, label: &str, width: f32, current: bool) -> egui::Response {
@@ -337,18 +343,17 @@ fn surface_tab(ui: &mut egui::Ui, label: &str, width: f32, current: bool) -> egu
     } else {
         egui::Sense::click()
     };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, TOP_BAR_CONTROL_HEIGHT), sense);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, metrics::TOP_BAR_HEIGHT), sense);
     resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, current, label)
     });
     if current {
-        ui.painter()
-            .rect_filled(rect, theme::RADIUS, theme::SURFACE);
+        super::chrome::front_tab(ui.painter(), rect, theme::ELECTRIC);
     }
     if resp.has_focus() {
         ui.painter().rect_stroke(
             rect,
-            theme::RADIUS,
+            0.0,
             ui.visuals().selection.stroke,
             egui::StrokeKind::Inside,
         );
@@ -358,8 +363,8 @@ fn surface_tab(ui: &mut egui::Ui, label: &str, width: f32, current: bool) -> egu
     } else {
         theme::TEXT_DIM
     };
-    let galley = header_text(ui, label, color, if current { 500.0 } else { 400.0 });
-    let corner = rect.center() - galley.size() / 2.0;
+    let galley = header_text(ui, label, egui::FontId::monospace(HEADER_TEXT_SIZE));
+    let corner = rect.center() - galley.size() / 2.0 - egui::vec2(0.0, HEADER_TEXT_LIFT);
     ui.painter().galley(corner, galley, color);
     if current {
         resp
@@ -372,7 +377,7 @@ fn open_guide(ctx: &egui::Context) {
     #[cfg(target_arch = "wasm32")]
     {
         if !crate::web_reference::switch_to_guide() {
-            ctx.open_url(egui::OpenUrl::new_tab("guide/"));
+            ctx.open_url(egui::OpenUrl::new_tab("../guide/"));
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -392,20 +397,21 @@ fn action_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     )
 }
 
-// The one filled control on screen: it starts or continues the machine.
+// The accent outline marks the one control that starts or continues the machine.
 fn primary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.scope(|ui| {
         let widgets = &mut ui.visuals_mut().widgets;
-        for (state, fill) in [
-            (&mut widgets.inactive, theme::ACCENT_FILL),
-            (&mut widgets.hovered, theme::ACCENT_FILL_HOVER),
-            (&mut widgets.active, theme::ACCENT_FILL_HOVER),
+        for state in [
+            &mut widgets.inactive,
+            &mut widgets.hovered,
+            &mut widgets.active,
         ] {
-            state.weak_bg_fill = fill;
-            state.bg_stroke = egui::Stroke::new(1.0, fill);
+            state.bg_stroke = egui::Stroke::new(1.0, theme::ELECTRIC);
         }
+        widgets.hovered.weak_bg_fill = theme::SELECTION;
+        widgets.active.weak_bg_fill = theme::SELECTION;
         ui.add(
-            egui::Button::new(theme::ui(text, egui::Color32::WHITE).variation(b"wght", 500.0))
+            egui::Button::new(theme::ui(text, theme::ELECTRIC))
                 .min_size(egui::vec2(ACTION_WIDTH, TOP_BAR_CONTROL_HEIGHT)),
         )
     })
@@ -425,7 +431,7 @@ fn icon_button(ui: &mut egui::Ui, glyph: &str, tip: &str, dim: bool) -> egui::Re
     };
     let painter = ui.painter_at(rect);
     if hovered {
-        painter.rect_filled(rect, theme::RADIUS, theme::SURFACE);
+        painter.rect_filled(rect, 0.0, theme::SURFACE);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     painter.text(

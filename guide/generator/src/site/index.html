@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Full stack</title>
+<link rel="icon" href="favicon.ico">
+<noscript><meta http-equiv="refresh" content="0; url=guide/"></noscript>
+<script>
+  // The IDE used to live here, so shared file links must still reach it.
+  var toIde = new URLSearchParams(location.search).has("file");
+  location.replace((toIde ? "ide/" : "guide/") + location.search + location.hash);
+</script>
+</head>
+<body>
+<p><a href="guide/">Guide</a></p>
+<p><a href="ide/">IDE</a></p>
+</body>
+</html>

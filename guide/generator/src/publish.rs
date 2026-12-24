@@ -1,6 +1,13 @@
 use std::path::{Path, PathBuf};
 
-const OWNED: [&str; 4] = ["guide", "_source", "favicon.ico", "apple-touch-icon.png"];
+const OWNED: [&str; 6] = [
+    "guide",
+    "_source",
+    "index.html",
+    "sw.js",
+    "favicon.ico",
+    "apple-touch-icon.png",
+];
 
 pub struct StagedSite {
     pub root: PathBuf,
@@ -90,7 +97,7 @@ mod tests {
             std::fs::create_dir_all(stage.root.join(name)).expect("new directory");
             std::fs::write(stage.root.join(name).join("index"), "new").expect("new file");
         }
-        for name in ["favicon.ico", "apple-touch-icon.png"] {
+        for name in ["index.html", "sw.js", "favicon.ico", "apple-touch-icon.png"] {
             std::fs::write(stage.root.join(name), "icon").expect("icon");
         }
         stage.publish(&parent).expect("publish");

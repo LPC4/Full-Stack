@@ -1,5 +1,5 @@
 //! The editor tab strip: one tab per open document, IntelliJ-style. The active
-//! tab drops onto the editor canvas under an accent bar in its layer color.
+//! tab drops onto the editor canvas under an accent bar.
 
 use super::{FullStackApp, chrome, metrics};
 use crate::ui::theme;
@@ -173,9 +173,12 @@ fn session_tab(
 ) -> Option<TabAction> {
     let name = format!("[{kind}] {label}");
     let font = FontId::monospace(metrics::LABEL_TEXT_SIZE);
-    let text_color = if active { theme::TEXT } else { theme::TEXT_DIM };
-    let text = format!("{} {label}", theme::icons::DEBUG);
-    let galley = ui.fonts_mut(|f| f.layout_no_wrap(text, font, text_color));
+    let text_color = if active {
+        theme::TEXT_STRONG
+    } else {
+        theme::TEXT_DIM
+    };
+    let galley = ui.fonts_mut(|f| f.layout_no_wrap(name.clone(), font, text_color));
 
     let glyph_slot = metrics::LABEL_TEXT_SIZE;
     let tab_width =
@@ -187,18 +190,14 @@ fn session_tab(
 
     if active {
         painter.rect_filled(rect, 0.0, theme::CANVAS);
-        let accent = egui::Rect::from_min_max(
-            rect.left_top(),
-            pos2(rect.right(), rect.top() + metrics::TAB_ACCENT_HEIGHT),
-        );
-        painter.rect_filled(accent, 0.0, theme::ELECTRIC);
+        chrome::front_tab(&painter, rect, theme::ELECTRIC);
     } else if resp.hovered() {
         painter.rect_filled(rect, 0.0, theme::SURFACE_ALT);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     painter.line_segment(
         [rect.right_top(), pos2(rect.right(), rect.bottom() - 1.0)],
-        egui::Stroke::new(1.0, theme::HAIRLINE_SOFT),
+        egui::Stroke::new(1.0, theme::HAIRLINE),
     );
     painter.galley(
         pos2(
@@ -260,7 +259,11 @@ fn tab(ui: &mut egui::Ui, path: &VPath, active: bool, dirty: bool) -> Option<Tab
         .unwrap_or(path.as_str())
         .to_owned();
     let font = FontId::monospace(metrics::LABEL_TEXT_SIZE);
-    let text_color = if active { theme::TEXT } else { theme::TEXT_DIM };
+    let text_color = if active {
+        theme::TEXT_STRONG
+    } else {
+        theme::TEXT_DIM
+    };
     let galley = ui.fonts_mut(|f| f.layout_no_wrap(name.clone(), font, text_color));
 
     // Reserve a fixed glyph slot so the tab does not resize when the close
@@ -273,23 +276,17 @@ fn tab(ui: &mut egui::Ui, path: &VPath, active: bool, dirty: bool) -> Option<Tab
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name.clone()));
     let painter = ui.painter_at(rect);
 
-    let layer =
-        FullStackApp::source_layer_for_kind(FullStackApp::source_kind_for_path(path.as_str()));
     if active {
         // Drop onto the editor canvas: fill covers the strip's bottom hairline.
         painter.rect_filled(rect, 0.0, theme::CANVAS);
-        let accent = egui::Rect::from_min_max(
-            rect.left_top(),
-            pos2(rect.right(), rect.top() + metrics::TAB_ACCENT_HEIGHT),
-        );
-        painter.rect_filled(accent, 0.0, layer.color());
+        chrome::front_tab(&painter, rect, theme::ELECTRIC);
     } else if resp.hovered() {
         painter.rect_filled(rect, 0.0, theme::SURFACE_ALT);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     painter.line_segment(
         [rect.right_top(), pos2(rect.right(), rect.bottom() - 1.0)],
-        egui::Stroke::new(1.0, theme::HAIRLINE_SOFT),
+        egui::Stroke::new(1.0, theme::HAIRLINE),
     );
     painter.galley(
         pos2(

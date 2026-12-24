@@ -10,9 +10,7 @@ impl FullStackApp {
             .map(|cache| super::diagnostics::count_levels(&cache.result.diagnostics))
             .unwrap_or((0, 0));
         ui.horizontal_centered(|ui| {
-            ui.add_space(metrics::PANEL_TOP_PADDING);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(metrics::PANEL_INSET_X);
                 let color = if self.terminal_visible() {
                     theme::ELECTRIC
                 } else {
@@ -62,10 +60,10 @@ impl FullStackApp {
                         self.save_all_documents();
                     }
                 }
-                if let Some(message) = &self.status_message {
+                if let Some(message) = self.status_message.as_deref().map(status_text) {
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(theme::ui(message, theme::TEXT_DIM)).truncate())
-                            .on_hover_text(message);
+                        ui.add(egui::Label::new(theme::ui(&message, theme::TEXT_DIM)).truncate())
+                            .on_hover_text(theme::ui(&message, theme::TEXT));
                     });
                 }
             });
@@ -104,5 +102,15 @@ impl FullStackApp {
             self.set_terminal_visible(true);
             self.terminal.set_active_problems();
         }
+    }
+}
+
+// Messages read as sentences, but a leading path keeps its exact spelling.
+fn status_text(message: &str) -> String {
+    let first = message.split_whitespace().next().unwrap_or_default();
+    if first.contains(['/', '.']) {
+        message.to_owned()
+    } else {
+        theme::sentence(message)
     }
 }

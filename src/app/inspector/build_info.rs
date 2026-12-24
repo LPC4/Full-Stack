@@ -72,6 +72,7 @@ impl FullStackApp {
                 ui.label(theme::label("filter"));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.inspector.symbol_filter)
+                        .margin(metrics::FIELD_MARGIN)
                         .id_salt("symbol_filter")
                         .font(egui::TextStyle::Monospace)
                         .text_color(theme::TEXT)

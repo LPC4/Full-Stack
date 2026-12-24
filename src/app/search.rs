@@ -155,6 +155,7 @@ impl FullStackApp {
             ui.add_space(metrics::PANEL_INSET_X);
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.search.query)
+                    .margin(metrics::FIELD_MARGIN)
                     .id_salt("workspace_search_query")
                     .font(egui::TextStyle::Monospace)
                     .text_color(theme::TEXT)

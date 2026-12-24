@@ -1,12 +1,10 @@
 # Bundled fonts
 
-Embedded into the binary (`include_bytes!`) so the IDE renders identically on native
-and wasm. The Guide and the IDE's startup page load the same files through
-`theme/header.css`. Both are licensed under the SIL Open Font License 1.1.
+The TTF files are embedded into the binary (`include_bytes!`) so the IDE renders identically
+on native and wasm. The Guide and the IDE's startup page load the WOFF2 files through
+`theme/header.css`. All are unmodified IBM releases under the SIL Open Font License 1.1.
 
-- `Inter.ttf`, `Inter-Italic.ttf` - Inter (Rasmus Andersson). Interface text and Guide prose.
-  Subset to Latin, punctuation and arrows, optical size 14, weights 400-700 (italic 400 only).
-- `IBMPlexMono-Regular.ttf`, `IBMPlexMono-Medium.ttf` - IBM Plex Mono (IBM). Code / data.
+- IBM Plex Mono - the whole IDE, and the Guide's header, headings and code.
+- IBM Plex Sans - Guide prose and navigation.
 
-Sourced from the Google Fonts repository (`github.com/google/fonts`, `ofl/`).
-See the OFL: https://openfontlicense.org
+Sourced from `github.com/IBM/plex`. See `IBMPlex-OFL.txt`.

@@ -99,7 +99,7 @@ impl FullStackApp {
         self.activate_path(&workspace_path);
         self.status_message = Some(status.unwrap_or_else(|| {
             if opened_workspace_document {
-                format!("opened editable workspace file `{repository_path}`")
+                format!("Opened {repository_path}")
             } else {
                 format!("opened read-only repository file `{repository_path}`")
             }

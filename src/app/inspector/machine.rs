@@ -130,48 +130,17 @@ impl FullStackApp {
                 .as_ref()
                 .is_some_and(|live| live.state == MachineState::Paused);
         if linked {
-            egui::ScrollArea::horizontal()
-                .id_salt("step_delta")
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add_space(metrics::PANEL_INSET_X);
-                        ui.set_height(24.0);
-                        let Some(prev) = &prev else {
-                            ui.label(
-                                egui::RichText::new("Click a register to follow it in Memory")
-                                    .size(12.0)
-                                    .color(theme::TEXT_DIM),
-                            );
-                            return;
-                        };
-                        ui.label(theme::label("Last step"));
-                        if prev.x == regs.x {
-                            ui.label(
-                                egui::RichText::new("No register changes")
-                                    .size(12.0)
-                                    .color(theme::TEXT_DIM),
-                            );
-                        }
-                        for (i, (&old, &new)) in prev.x.iter().zip(&regs.x).enumerate() {
-                            if old != new {
-                                let name = RegisterSnapshot::ABI_NAMES[i];
-                                if ui
-                                    .button(theme::mono(
-                                        format!("{name}  {old:#x} → {new:#x}"),
-                                        metrics::STATUS_TEXT_SIZE,
-                                        theme::ELECTRIC,
-                                    ))
-                                    .clicked()
-                                {
-                                    self.memory_view.follow_register(i, new);
-                                }
-                            }
-                        }
-                    })
-                });
+            ui.horizontal(|ui| {
+                ui.set_height(metrics::SEGMENT_HEIGHT);
+                ui.add_space(metrics::PANEL_INSET_X);
+                self.step_changes(ui, &regs, prev.as_ref());
+            });
         }
+        let fixed = 2.0 * metrics::SECTION_GAP + metrics::HAIRLINE_SIZE;
+        let rows = ((ui.available_height() - fixed) / metrics::ROW_HEIGHT).floor();
         egui::ScrollArea::vertical()
             .id_salt("inspect_scroll")
+            .max_height(fixed + rows.max(1.0) * metrics::ROW_HEIGHT)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let pc_changed = prev.as_ref().is_some_and(|p| p.pc != regs.pc);
@@ -209,6 +178,51 @@ impl FullStackApp {
                     }
                 });
             });
+    }
+
+    fn step_changes(
+        &mut self,
+        ui: &mut egui::Ui,
+        regs: &RegisterSnapshot,
+        prev: Option<&RegisterSnapshot>,
+    ) {
+        let Some(prev) = prev else {
+            let hint = "Click a register to follow it in Memory";
+            ui.label(theme::ui(hint, theme::TEXT_DIM));
+            return;
+        };
+        ui.label(theme::label("Last step"));
+        let changes: Vec<_> = (0..regs.x.len())
+            .filter(|&i| prev.x[i] != regs.x[i])
+            .map(|i| {
+                let name = RegisterSnapshot::ABI_NAMES[i];
+                (
+                    i,
+                    format!("{name}  {:#x} \u{2192} {:#x}", prev.x[i], regs.x[i]),
+                )
+            })
+            .collect();
+        if changes.is_empty() {
+            ui.label(theme::ui("No register changes", theme::TEXT_DIM));
+        }
+        let right = ui.max_rect().right() - metrics::PANEL_INSET_X;
+        let char_w = ui.fonts_mut(|f| f.glyph_width(&theme::ui_font(), '0'));
+        let padding = 2.0 * ui.spacing().button_padding.x;
+        let more = 4.0 * char_w + ui.spacing().item_spacing.x;
+        for (shown, (index, text)) in changes.iter().enumerate() {
+            let rest = changes.len() - shown;
+            let width = text.chars().count() as f32 * char_w + padding;
+            let reserve = if rest > 1 { more } else { 0.0 };
+            if shown > 0 && ui.cursor().left() + width + reserve > right {
+                let hidden: Vec<_> = changes[shown..].iter().map(|(_, t)| t.as_str()).collect();
+                ui.label(theme::ui(format!("+{rest}"), theme::TEXT_DIM))
+                    .on_hover_text(hidden.join("\n"));
+                break;
+            }
+            if ui.button(theme::ui(text, theme::ELECTRIC)).clicked() {
+                self.memory_view.follow_register(*index, regs.x[*index]);
+            }
+        }
     }
 
     // Reads the resident VM directly each frame; both accessors are cheap and alloc-free.
@@ -572,6 +586,7 @@ fn cache_level_view(ui: &mut egui::Ui, level: &CacheLevelGrid) {
         });
     });
     ui.add_space(metrics::SECTION_GAP);
+    let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
     let accesses = level.accesses();
     stat_row(ui, "hit rate", &rate_str(level.hits(), accesses));
     stat_row(ui, "accesses", &accesses.to_string());
@@ -590,6 +605,7 @@ fn cache_level_view(ui: &mut egui::Ui, level: &CacheLevelGrid) {
         "valid",
         &format!("{}/{}  ({} dirty)", level.valid, level.total, level.dirty),
     );
+    ui.spacing_mut().item_spacing.y = spacing;
     occupancy_bar(ui, level);
     if let Some(cells) = &level.grid {
         line_grid(ui, cells);

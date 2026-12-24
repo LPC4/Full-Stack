@@ -73,6 +73,7 @@ impl FullStackApp {
 
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.find.query)
+                    .margin(metrics::FIELD_MARGIN)
                     .id_salt("find_query")
                     .font(egui::TextStyle::Monospace)
                     .hint_text(theme::ui("Find in file", theme::TEXT_FAINT))

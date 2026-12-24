@@ -131,7 +131,14 @@ where
                 // Paint last frame's bands first, so this frame's text lands on
                 // top of them (egui has no per-shape z within a layer).
                 let dbg_id = ui.make_persistent_id(("dbg_line", &id_salt));
-                paint_debug_band(ui, dbg_id, debug.inspecting);
+                let pc_id = dbg_id.with("pc");
+                paint_debug_band(ui, pc_id, theme::ELECTRIC);
+                let mark = if debug.inspecting {
+                    theme::WARNING
+                } else {
+                    theme::ELECTRIC
+                };
+                paint_debug_band(ui, dbg_id, mark);
                 let hl_id = ui.make_persistent_id(("cur_line", &id_salt));
                 let show_cursor_band =
                     interactive && show_current_line && debug.current_line.is_none();
@@ -218,17 +225,17 @@ where
                 }
                 hover_diagnostic_spans(ui, &output, &buf, marks);
                 // Stash the paused line's row band to paint under next frame's text.
-                let dbg_band = debug
-                    .current_line
-                    .map(|line| line_band(&output, &buf, line));
-                ui.data_mut(|d| match dbg_band {
-                    Some(band) => {
-                        d.insert_temp(dbg_id, band);
-                    }
-                    None => {
-                        d.remove::<[f32; 4]>(dbg_id);
-                    }
-                });
+                for (id, line) in [(dbg_id, debug.current_line), (pc_id, debug.pc_line)] {
+                    let band = line.map(|line| line_band(&output, &buf, line));
+                    ui.data_mut(|d| match band {
+                        Some(band) => {
+                            d.insert_temp(id, band);
+                        }
+                        None => {
+                            d.remove::<[f32; 4]>(id);
+                        }
+                    });
+                }
             });
         });
     out
@@ -300,7 +307,7 @@ pub(super) fn hover_diagnostic_spans(
 }
 
 // Painted from coords stashed last frame, so this frame's text lands on top.
-fn paint_debug_band(ui: &egui::Ui, dbg_id: egui::Id, inspecting: bool) {
+fn paint_debug_band(ui: &egui::Ui, dbg_id: egui::Id, mark: egui::Color32) {
     let Some(band) = ui.data(|d| d.get_temp::<[f32; 4]>(dbg_id)) else {
         return;
     };
@@ -309,15 +316,7 @@ fn paint_debug_band(ui: &egui::Ui, dbg_id: egui::Id, inspecting: bool) {
     let rect = egui::Rect::from_min_max(pos2(band[2], band[0]), pos2(right, band[1]));
     ui.painter().rect_filled(rect, 0.0, theme::SURFACE);
     let bar = egui::Rect::from_min_max(rect.left_top(), pos2(band[2] + 2.0, band[1]));
-    ui.painter().rect_filled(
-        bar,
-        0.0,
-        if inspecting {
-            theme::WARNING
-        } else {
-            theme::ELECTRIC
-        },
-    );
+    ui.painter().rect_filled(bar, 0.0, mark);
 }
 
 pub(super) fn line_band(

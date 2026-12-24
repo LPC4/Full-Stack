@@ -1,6 +1,6 @@
 # Full-Stack
 
-[Open the IDE](https://lpc4.github.io/Full-Stack/) ·
+[Open the IDE](https://lpc4.github.io/Full-Stack/ide/) ·
 [Read the Guide](https://lpc4.github.io/Full-Stack/guide/) ·
 [Build locally](#getting-started) · [License](#license)
 
@@ -14,7 +14,7 @@ HLL source -> typed IR -> RISC-V assembly -> ELF object -> executable -> RV64 VM
 
 ## Try a first program
 
-1. [Open the sum lesson](https://lpc4.github.io/Full-Stack/?file=programs%2Flessons%2F01_sum%2Fsum.s).
+1. [Open the sum lesson](https://lpc4.github.io/Full-Stack/ide/?file=programs%2Flessons%2F01_sum%2Fsum.s).
    The loop adds the numbers from 1 through 10.
 2. Click **debug**, then **CPU**. Click **clear** under Breakpoints and click the
    gutter beside `j done` on line 14 to set a breakpoint there.
@@ -24,7 +24,7 @@ HLL source -> typed IR -> RISC-V assembly -> ELF object -> executable -> RV64 VM
 
 ![Debugger paused at done with the sum 0x37 in register t0](assets/readme/debugger.png)
 
-Next, [open the HLL example](https://lpc4.github.io/Full-Stack/?file=programs%2Flessons%2F08_hll%2Fcompiler_pipeline.hll)
+Next, [open the HLL example](https://lpc4.github.io/Full-Stack/ide/?file=programs%2Flessons%2F08_hll%2Fcompiler_pipeline.hll)
 and build it to see how `return 1 + 1` becomes RISC-V assembly.
 
 
@@ -87,7 +87,7 @@ kernel only through `ecall`.
 
 ## The IDE
 
-`cargo run --release` (or the [hosted web build](https://lpc4.github.io/Full-Stack/))
+`cargo run --release` (or the [hosted web build](https://lpc4.github.io/Full-Stack/ide/))
 opens a small IDE built with egui:
 
 - **Workspaces.** The explorer shows a real folder on disk. Bundled presets open a
@@ -188,8 +188,8 @@ cargo test --workspace
 
 # Browser IDE
 cargo install --locked --version 0.21.14 trunk
-trunk serve            # dev server with hot-reload
-trunk build --release  # static bundle in dist/
+trunk serve            # dev server with hot-reload at /ide/
+trunk build --release  # static bundle in dist/ide/
 ```
 
 For the [Guide preview](guide/README.md), run `cargo install --locked --version 0.15.0 wasm-pack`

@@ -523,11 +523,13 @@ impl eframe::App for FullStackApp {
             .show(ui, |ui| self.status_bar(ui));
 
         let stacked = ui.available_width() < metrics::STACKED_HEADER_WIDTH;
-        let header_band = chrome_band.fill(theme::CANVAS);
         egui::Panel::top("top_bar")
             .resizable(false)
             .exact_size(metrics::TOP_BAR_HEIGHT * if stacked { 2.0 } else { 1.0 })
-            .frame(header_band)
+            .frame(chrome_band.inner_margin(egui::Margin {
+                right: metrics::PANEL_INSET_X as i8,
+                ..egui::Margin::ZERO
+            }))
             .show(ui, |ui| self.top_bar(ui, now, stacked));
 
         egui::Panel::left("activity_rail")

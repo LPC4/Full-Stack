@@ -54,6 +54,8 @@ impl Pane {
 
 type Dock = DockState<Pane>;
 
+const SOLO_TITLE_WIDTH: f32 = 100.0;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Default, Serialize, Deserialize)]
 enum Preset {
     #[default]
@@ -109,6 +111,8 @@ pub(super) struct Workspace {
     compact: Option<Pane>,
     inspection: Option<InstructionSelection>,
     reveals: u64,
+    // Right edge of the tabs in the strip above the pane being drawn.
+    strip_right: f32,
 }
 
 impl Default for Workspace {
@@ -121,6 +125,7 @@ impl Default for Workspace {
             compact: None,
             inspection: None,
             reveals: 0,
+            strip_right: 0.0,
         }
     }
 }
@@ -141,6 +146,27 @@ impl Workspace {
     // Lets a view tell a repeated request for the same address from an idle frame.
     pub(super) fn reveals(&self) -> u64 {
         self.reveals
+    }
+
+    // What a pane is showing, at the free end of its own tab strip.
+    pub(super) fn strip_caption(&self, ui: &mut egui::Ui, text: &str) {
+        let pane = ui.max_rect();
+        let strip = egui::Rect::from_min_max(
+            egui::pos2(
+                self.strip_right + metrics::TAB_PAD_X,
+                pane.top() - metrics::TAB_STRIP_HEIGHT,
+            ),
+            egui::pos2(pane.right() - metrics::PANEL_INSET_X, pane.top()),
+        );
+        if strip.width() < 40.0 {
+            return;
+        }
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        let builder = egui::UiBuilder::new().max_rect(strip).layout(layout);
+        let mut ui = ui.new_child(builder);
+        ui.set_clip_rect(strip);
+        let text = theme::mono(text, metrics::STATUS_TEXT_SIZE, theme::TEXT_DIM);
+        ui.add(egui::Label::new(text).truncate().selectable(false));
     }
 
     pub(super) fn show_disassembly(&mut self) {
@@ -215,24 +241,25 @@ impl Workspace {
 
     fn toolbar(&mut self, ui: &mut egui::Ui, status: Option<(String, egui::Color32)>) -> bool {
         let mut back_to_pc = false;
-        ui.spacing_mut().interact_size.y = metrics::VIEW_TAB_HEIGHT;
-        ui.add_space(metrics::SECTION_GAP);
+        // Painted first, sized last: the row may wrap on a narrow window.
+        let band = ui.painter().add(egui::Shape::Noop);
+        let band_top = ui.cursor().top();
+        let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+        ui.spacing_mut().interact_size.y = metrics::SEGMENT_HEIGHT;
+        ui.add_space(metrics::TOOLBAR_PAD_Y);
         let narrow = ui.available_width() < 660.0 || ui.available_height() < 400.0;
         if !narrow {
             self.compact = None;
         }
         let row = ui.horizontal_wrapped(|ui| {
-            ui.add_space(6.0);
-            for (preset, name) in [
-                (Preset::Lesson, "Lesson"),
-                (Preset::Cpu, "CPU"),
-                (Preset::Kernel, "Kernel"),
-            ] {
-                if chrome::view_tab(ui, name, self.preset == preset).clicked() {
-                    self.preset = preset;
-                    self.maximized = None;
-                    self.compact = None;
-                }
+            ui.spacing_mut().item_spacing.y = metrics::TOOLBAR_PAD_Y;
+            ui.add_space(metrics::PANEL_INSET_X);
+            let presets = [Preset::Lesson, Preset::Cpu, Preset::Kernel];
+            let names = ["Lesson", "CPU", "Kernel"];
+            if let Some(index) = chrome::segmented(ui, &names, self.preset as usize) {
+                self.preset = presets[index];
+                self.maximized = None;
+                self.compact = None;
             }
             if narrow && self.compact.is_none() {
                 let active = self
@@ -248,8 +275,8 @@ impl Workspace {
                     .map(|(_, pane)| *pane);
                 self.compact = active;
             }
-            ui.separator();
-            ui.menu_button(format!("Views {}", theme::icons::CARET_DOWN), |ui| {
+            ui.add_space(metrics::SECTION_GAP);
+            ui.menu_button(menu_title("Views"), |ui| {
                 for pane in Pane::ALL {
                     if ui
                         .selectable_label(self.visible(pane), pane.label())
@@ -260,7 +287,7 @@ impl Workspace {
                     }
                 }
             });
-            ui.menu_button(format!("Layout {}", theme::icons::CARET_DOWN), |ui| {
+            ui.menu_button(menu_title("Layout"), |ui| {
                 let open: Vec<_> = self.dock().iter_all_tabs().map(|(_, p)| *p).collect();
                 for &pane in &open {
                     ui.menu_button(pane.label(), |ui| self.pane_menu(ui, pane, &open));
@@ -273,32 +300,37 @@ impl Workspace {
                     ui.close();
                 }
             });
-            if let Some(pane) = self.maximized {
-                ui.label(pane.label());
-                if ui.button("Restore").clicked() {
-                    self.maximized = None;
-                }
+            if self.maximized.is_some() && ui.button("Restore").clicked() {
+                self.maximized = None;
             }
             if let Some(selection) = self.inspection {
-                ui.separator();
+                ui.add_space(metrics::SECTION_GAP);
                 ui.label(theme::ui(
                     format!("Inspecting {:#x}", selection.address),
                     theme::WARNING,
                 ));
-                back_to_pc = ui.button("Back to PC").clicked();
+                back_to_pc = chrome::text_button(ui, "Back to PC", theme::TEXT).clicked();
             }
         });
         if let Some((text, color)) = status {
             let used = row.response.rect;
-            let font = egui::FontId::proportional(theme::UI_TEXT_SIZE);
+            let font = theme::ui_font();
             let galley = ui.fonts_mut(|f| f.layout_no_wrap(text, font, color));
             let left = ui.max_rect().right() - metrics::PANEL_INSET_X - galley.size().x;
-            if used.height() < 2.0 * metrics::VIEW_TAB_HEIGHT && left > used.right() + 16.0 {
+            if used.height() < 2.0 * metrics::SEGMENT_HEIGHT && left > used.right() + 16.0 {
                 let top = used.center().y - galley.size().y / 2.0;
                 ui.painter().galley(egui::pos2(left, top), galley, color);
             }
         }
-        ui.add_space(metrics::SECTION_GAP);
+        ui.add_space(metrics::TOOLBAR_PAD_Y);
+        let strip = egui::Rect::from_min_max(
+            egui::pos2(ui.max_rect().left(), band_top),
+            egui::pos2(ui.max_rect().right(), ui.cursor().top()),
+        );
+        ui.painter()
+            .set(band, egui::Shape::rect_filled(strip, 0.0, theme::CHROME));
+        chrome::hairline(ui);
+        ui.spacing_mut().item_spacing.y = spacing;
         back_to_pc
     }
 
@@ -421,9 +453,10 @@ impl FullStackApp {
         }
         let workspace = &mut self.debug_workspace;
         if let Some(pane) = workspace.maximized.or(workspace.compact) {
-            if workspace.maximized.is_none() {
-                chrome::panel_header(ui, pane.label());
-            }
+            ui.spacing_mut().item_spacing.y = 0.0;
+            chrome::panel_header(ui, pane.label());
+            workspace.strip_right = ui.max_rect().left() + SOLO_TITLE_WIDTH;
+            ui.spacing_mut().item_spacing.y = 6.0;
             self.debug_pane(ui, pane);
         } else if workspace.dock().main_surface().is_empty() {
             if ui.button("Restore layout").clicked() {
@@ -431,6 +464,13 @@ impl FullStackApp {
             }
         } else {
             let index = workspace.preset as usize;
+            let focused = workspace.dock().focused_leaf();
+            let fronts = workspace
+                .dock()
+                .iter_all_tabs()
+                .filter(|(_, pane)| workspace.visible(**pane))
+                .map(|(path, pane)| (*pane, Some(path.node_path()) == focused))
+                .collect();
             let mut dock = std::mem::replace(&mut workspace.docks[index], Dock::new(vec![]));
             let mut style = Style::from_egui(ui.style());
             style.tab_bar.bg_fill = theme::CHROME;
@@ -480,7 +520,7 @@ impl FullStackApp {
                 .show_leaf_collapse_buttons(false)
                 .show_leaf_close_all_buttons(false)
                 .show_secondary_button_hint(false)
-                .show_inside(ui, &mut Viewer(self));
+                .show_inside(ui, &mut Viewer { app: self, fronts });
             self.debug_workspace.docks[index] = dock;
         }
         self.route_memory_request(ui.ctx());
@@ -541,26 +581,44 @@ impl FullStackApp {
     }
 }
 
-struct Viewer<'a>(&'a mut FullStackApp);
+fn menu_title(name: &str) -> egui::RichText {
+    theme::ui(format!("{name} {}", theme::icons::CARET_DOWN), theme::TEXT)
+}
+
+struct Viewer<'a> {
+    app: &'a mut FullStackApp,
+    // The pane in front of each strip, and whether that strip has the focus.
+    fronts: Vec<(Pane, bool)>,
+}
 
 impl TabViewer for Viewer<'_> {
     type Tab = Pane;
 
     fn title(&mut self, tab: &mut Pane) -> egui::WidgetText {
         egui::RichText::new(tab.label())
-            .font(egui::FontId::proportional(theme::UI_TEXT_SIZE))
+            .font(theme::ui_font())
             .into()
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Pane) {
-        self.0.debug_pane(ui, *tab);
+        self.app.debug_pane(ui, *tab);
     }
 
     fn on_tab_button(&mut self, tab: &mut Pane, response: &egui::Response) {
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tab.label()));
+        self.app.debug_workspace.strip_right = response.rect.right();
+        if let Some((_, focused)) = self.fronts.iter().find(|(pane, _)| pane == tab) {
+            let color = if *focused {
+                theme::ELECTRIC
+            } else {
+                theme::TEXT_FAINT
+            };
+            let painter = response.ctx.layer_painter(response.layer_id);
+            chrome::front_tab(&painter, response.rect, color);
+        }
         if response.double_clicked() {
-            self.0.debug_workspace.pending = Some(Command::Maximize(*tab));
+            self.app.debug_workspace.pending = Some(Command::Maximize(*tab));
         }
     }
 
@@ -573,6 +631,6 @@ impl TabViewer for Viewer<'_> {
     }
 
     fn context_menu(&mut self, ui: &mut egui::Ui, tab: &mut Pane, _: NodePath) {
-        self.0.debug_workspace.pane_menu(ui, *tab, &[]);
+        self.app.debug_workspace.pane_menu(ui, *tab, &[]);
     }
 }

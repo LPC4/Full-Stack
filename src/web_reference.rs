@@ -102,7 +102,7 @@ pub(crate) fn raw_file_url(path: &VPath) -> String {
         .map(percent_encode_segment)
         .collect::<Vec<_>>()
         .join("/");
-    format!("_source/{encoded}")
+    format!("../_source/{encoded}")
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -142,7 +142,7 @@ pub(crate) async fn load() -> StartupReference {
     }
     let line_result = parse_line(params.get("line").as_deref());
 
-    let manifest_response = match Request::get("_source/manifest.json").send().await {
+    let manifest_response = match Request::get("../_source/manifest.json").send().await {
         Ok(response) if response.ok() => response,
         Ok(response) => {
             return StartupReference {
@@ -288,7 +288,7 @@ pub(crate) fn switch_to_guide() -> bool {
         let guide = window
             .location()
             .href()
-            .and_then(|here| web_sys::Url::new_with_base("guide/", &here));
+            .and_then(|here| web_sys::Url::new_with_base("../guide/", &here));
         let Ok(guide) = guide else { return false };
         if tab.location().set_href(&guide.href()).is_err() {
             return false;
@@ -365,7 +365,7 @@ mod tests {
         let path = VPath::parse("directory/file with spaces.rs").expect("path");
         assert_eq!(
             raw_file_url(&path),
-            "_source/directory/file%20with%20spaces.rs"
+            "../_source/directory/file%20with%20spaces.rs"
         );
     }
 

@@ -692,7 +692,7 @@ fn inspecting_a_breakpoint_preserves_execution_and_returns_to_pc() {
     let live = harness.state().live.as_ref().expect("live session");
     let (pc, steps) = (live.registers().pc, live.steps);
     let addr = live.resolve_breakpoint("loop").expect("loop symbol");
-    let label = format!("breakpoint {addr:#012x} loop");
+    let label = format!("breakpoint {addr:#010x} loop");
     harness.get_by_label(&label).click();
     harness.run_steps(3);
     let app = harness.state();

@@ -1,4 +1,4 @@
-const CACHE_NAME = "full-stack-pwa-v7";
+const CACHE_NAME = "full-stack-pwa-v8";
 
 const APP_SHELL = [
     "./",
@@ -7,7 +7,9 @@ const APP_SHELL = [
     "./full_stack_bg.wasm",
     "./github-dark.css",
     "./header.css",
-    "./Inter.ttf",
+    "./IBMPlexSans-Regular.woff2",
+    "./IBMPlexMono-Regular.woff2",
+    "./IBMPlexMono-SemiBold.woff2",
     "./manifest.json",
     "./icon/icon.png"
 ];

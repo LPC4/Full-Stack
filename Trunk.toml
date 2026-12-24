@@ -1,3 +1,6 @@
 [build]
+# The Guide is a sibling at /guide/, and / forwards between them.
+dist = "dist/ide"
+public_url = "/ide/"
 filehash = false
 no_sri = true

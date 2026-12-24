@@ -16,7 +16,6 @@ pub(super) use framebuffer::ctrl_scancode;
 #[cfg(test)]
 use framebuffer::{fit_framebuffer_size, key_scancode, printable_scancode, special_scancode};
 use full_stack::compilation_pipeline::assembled_to_elf_file;
-use full_stack::session::MachineState;
 
 const FB_WIDTH: usize = 320;
 const FB_HEIGHT: usize = 240;
@@ -28,6 +27,8 @@ type Highlighter = fn(&egui::Style, &str) -> LayoutJob;
 #[derive(Default)]
 struct SourceDebug {
     current_line: Option<usize>,
+    // The paused line, when `current_line` shows an inspected one instead.
+    pc_line: Option<usize>,
     inspecting: bool,
     breakpoints: Vec<usize>,
 }
@@ -52,6 +53,7 @@ impl FullStackApp {
         breakpoints.dedup();
         SourceDebug {
             current_line: None,
+            pc_line: None,
             inspecting: false,
             breakpoints,
         }
@@ -94,7 +96,11 @@ impl FullStackApp {
     }
 
     pub(super) fn editor(&mut self, ui: &mut egui::Ui) {
-        if !self.editor_tabs(ui) {
+        // The strip touches whatever is below it; only a document adds a gap of its own.
+        let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+        let has_tabs = self.editor_tabs(ui);
+        ui.spacing_mut().item_spacing.y = spacing;
+        if !has_tabs {
             self.cursor_pos = None;
             chrome::centered_hint(ui, "Open a file from the Explorer to begin.");
             return;
@@ -105,7 +111,7 @@ impl FullStackApp {
                 self.debugger_surface(ui);
                 return;
             }
-            super::MainSurface::Document => {}
+            super::MainSurface::Document => ui.add_space(metrics::SECTION_GAP),
         }
         // Binary documents (.elf/.o) get the decoded ELF viewer instead of text.
         if let Some(doc) = self.workspace.active_document()
@@ -297,7 +303,6 @@ impl FullStackApp {
             chrome::centered_hint(ui, "This image carries no source line table.");
             return;
         }
-        let paused = live.state == MachineState::Paused;
         let here = live
             .source_for_pc(live.registers().pc)
             .map(|(file, line)| (file.to_owned(), line));
@@ -319,25 +324,19 @@ impl FullStackApp {
             return;
         };
 
-        ui.add_space(metrics::PANEL_HEADER_PAD_Y);
-        ui.horizontal(|ui| {
-            ui.add_space(metrics::PANEL_INSET_X);
-            ui.label(theme::mono(
-                format!("{file}:{line}"),
-                metrics::STATUS_TEXT_SIZE,
-                theme::TEXT_DIM,
-            ));
-            if inspection.is_none() && here.is_none() {
+        self.debug_workspace
+            .strip_caption(ui, &format!("{file}:{line}"));
+        if inspection.is_none() && here.is_none() {
+            ui.add_space(metrics::SECTION_GAP);
+            ui.horizontal(|ui| {
+                ui.add_space(metrics::PANEL_INSET_X);
                 ui.label(theme::ui(
                     "The pc has no source here. Showing the last known line.",
-                    theme::TEXT_FAINT,
+                    theme::TEXT_DIM,
                 ));
-            } else if !paused {
-                ui.label(theme::ui("Pause to step", theme::TEXT_FAINT));
-            }
-        });
-        ui.add_space(metrics::PANEL_HEADER_PAD_BOTTOM);
-        chrome::hairline(ui);
+            });
+        }
+        ui.add_space(metrics::SECTION_GAP);
 
         let Some(text) = self.debug_source_text(&file) else {
             chrome::centered_hint(ui, &format!("Source for {file} is not available."));
@@ -346,6 +345,9 @@ impl FullStackApp {
         let mut debug = self.source_debug_for(&file);
         debug.current_line = Some(line as usize);
         debug.inspecting = inspection.is_some();
+        debug.pc_line = here
+            .filter(|(pc_file, _)| debug.inspecting && *pc_file == file)
+            .map(|(_, line)| line as usize);
         // Scroll only while the followed location is off-screen, latching once
         // it lands so a manual scroll through the file is not fought.
         let viewport = ui.available_size();

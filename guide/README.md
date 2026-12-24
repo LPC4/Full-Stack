@@ -20,8 +20,8 @@ Build the site without serving it:
 cargo run -p full_stack_guide -- build --root guide --out dist
 ```
 
-The build writes the Guide to `dist/guide/` and repository sources to `dist/_source/` without
-removing the IDE files already in `dist/`. Add `--include-worktree` to include untracked,
+The build writes the Guide to `dist/guide/`, repository sources to `dist/_source/` and a root page
+that forwards to the Guide. It leaves the IDE in `dist/ide/` alone, where `trunk build` puts it. Add `--include-worktree` to include untracked,
 nonignored files.
 
 ## Authoring

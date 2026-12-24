@@ -241,6 +241,7 @@ fn breakpoints_section(
         let field = ui.add_sized(
             egui::vec2(ui.available_width(), metrics::SEGMENT_HEIGHT),
             egui::TextEdit::singleline(entry)
+                .margin(metrics::FIELD_MARGIN)
                 .id_salt("dock_breakpoint_entry")
                 .vertical_align(egui::Align::Center)
                 .font(egui::TextStyle::Monospace)
@@ -295,7 +296,7 @@ fn breakpoint_row(ui: &mut egui::Ui, addr: u64, label: &str, inspect: bool) -> O
         },
     );
     let remove = ui.interact(remove_rect, row.id.with("remove"), egui::Sense::click());
-    let name = format!("{addr:#012x} {label}");
+    let name = format!("{addr:#010x} {label}");
     resp.widget_info(|| {
         egui::WidgetInfo::labeled(
             egui::WidgetType::Button,
@@ -318,14 +319,14 @@ fn breakpoint_row(ui: &mut egui::Ui, addr: u64, label: &str, inspect: bool) -> O
     let font = egui::FontId::monospace(metrics::STATUS_TEXT_SIZE);
     let location_painter = painter.with_clip_rect(location_rect);
     location_painter.text(
-        egui::pos2(rect.left() + 2.0, rect.center().y),
+        egui::pos2(rect.left(), rect.center().y),
         egui::Align2::LEFT_CENTER,
-        format!("{addr:#012x}"),
+        format!("{addr:#010x}"),
         font.clone(),
         theme::TEXT_DIM,
     );
     location_painter.text(
-        egui::pos2(rect.left() + 96.0, rect.center().y),
+        egui::pos2(rect.left() + 84.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         font.clone(),
@@ -420,6 +421,7 @@ fn time_travel_section(
 fn section_with_control(ui: &mut egui::Ui, title: &str, control: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(metrics::DOCK_SECTION_GAP);
     ui.horizontal(|ui| {
+        ui.set_height(metrics::SEGMENT_HEIGHT);
         ui.label(theme::label(title));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
     });

@@ -79,7 +79,11 @@ fn repository_link(dest: &str, ctx: &Context<'_>) -> Result<Option<String>, Stri
         .transpose()?;
     let ide_source = is_ide_source(path);
     let mut href = if ide_source {
-        format!("{}?file={}", ctx.path_to_site_root, percent_encode(path))
+        format!(
+            "{}ide/?file={}",
+            ctx.path_to_site_root,
+            percent_encode(path)
+        )
     } else {
         let repository_url = ctx
             .repository_url
@@ -458,15 +462,15 @@ mod tests {
         .expect("render");
         assert!(
             out.html
-                .contains("../../../?file=programs%2Flessons%2F01_sum%2Fsum.s&amp;line=2")
+                .contains("../../../ide/?file=programs%2Flessons%2F01_sum%2Fsum.s&amp;line=2")
         );
         assert!(
             out.html
-                .contains("../../../?file=programs%2Fexample%2Foutput.ir")
+                .contains("../../../ide/?file=programs%2Fexample%2Foutput.ir")
         );
         assert!(
             out.html
-                .contains("../../../?file=programs%2Fexample%2Fsource.hll")
+                .contains("../../../ide/?file=programs%2Fexample%2Fsource.hll")
         );
         assert!(out.html.contains("class=\"source-link\""));
         assert!(out.html.contains("target=\"_blank\" rel=\"noopener\""));

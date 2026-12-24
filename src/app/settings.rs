@@ -107,28 +107,30 @@ impl AppSettings {
 
 impl FullStackApp {
     pub(super) fn settings_page(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(metrics::SECTION_GAP);
-        ui.horizontal(|ui| {
-            ui.set_height(metrics::ACTION_BUTTON_HEIGHT);
-            ui.add_space(metrics::PANEL_INSET_X);
-            ui.label(
-                egui::RichText::new("Settings")
-                    .size(16.0)
-                    .color(theme::TEXT_STRONG)
-                    .variation(b"wght", 600.0),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
+        egui::Frame::new().fill(theme::CHROME).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_height(metrics::TAB_STRIP_HEIGHT);
                 ui.add_space(metrics::PANEL_INSET_X);
-                if ui
-                    .button("Done")
-                    .on_hover_text("Close settings (Esc)")
-                    .clicked()
-                {
-                    self.settings_open = false;
-                }
+                ui.label(
+                    egui::RichText::new("Settings")
+                        .font(theme::strong_font(theme::UI_TEXT_SIZE))
+                        .color(theme::TEXT_STRONG),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(metrics::PANEL_INSET_X);
+                    if ui
+                        .button("Done")
+                        .on_hover_text("Close settings (Esc)")
+                        .clicked()
+                    {
+                        self.settings_open = false;
+                    }
+                });
             });
         });
         chrome::hairline(ui);
+        ui.spacing_mut().item_spacing.y = spacing;
         let mut s = self.settings.clone();
         let defaults = AppSettings::default();
         egui::ScrollArea::vertical()
@@ -308,9 +310,8 @@ const SECTION_TOP_GAP: f32 = 22.0;
 
 fn section_heading(title: &str) -> egui::RichText {
     egui::RichText::new(title)
-        .size(14.0)
+        .font(theme::strong_font(theme::UI_TEXT_SIZE))
         .color(theme::TEXT_STRONG)
-        .variation(b"wght", 600.0)
 }
 
 fn section_reference(ui: &mut egui::Ui, title: &str) {
@@ -354,8 +355,8 @@ fn setting_row(ui: &mut egui::Ui, label: &str, hint: &str, control: impl FnOnce(
     ui.add_space(metrics::DOCK_SECTION_GAP);
     let stacked = ui.available_width() < 440.0;
     let labels = |ui: &mut egui::Ui| {
-        ui.label(egui::RichText::new(label).size(13.0).color(theme::TEXT));
-        ui.label(egui::RichText::new(hint).size(12.0).color(theme::TEXT_DIM));
+        ui.label(theme::ui(label, theme::TEXT));
+        ui.label(theme::ui(hint, theme::TEXT_DIM));
     };
     if stacked {
         labels(ui);

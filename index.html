@@ -18,16 +18,15 @@
     <link data-trunk rel="copy-dir" href="assets/icon/"/>
     <link data-trunk rel="css" href="theme/github-dark.css">
     <link data-trunk rel="css" href="theme/header.css">
-    <link data-trunk rel="copy-file" href="assets/fonts/Inter.ttf"/>
-    <link data-trunk rel="copy-file" href="assets/fonts/Inter-Italic.ttf"/>
-    <link data-trunk rel="copy-file" href="assets/fonts/IBMPlexMono-Regular.ttf"/>
-    <link data-trunk rel="copy-file" href="assets/fonts/IBMPlexMono-Medium.ttf"/>
-    <link rel="preload" href="Inter.ttf" as="font" type="font/ttf" crossorigin>
+    <link data-trunk rel="copy-file" href="assets/fonts/IBMPlexSans-Regular.woff2"/>
+    <link data-trunk rel="copy-file" href="assets/fonts/IBMPlexMono-Regular.woff2"/>
+    <link data-trunk rel="copy-file" href="assets/fonts/IBMPlexMono-SemiBold.woff2"/>
+    <link rel="preload" href="IBMPlexMono-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
 
     <link rel="manifest" href="manifest.json">
     <link rel="apple-touch-icon" href="icon/icon.png">
 
-    <meta name="theme-color" content="#0d1117">
+    <meta name="theme-color" content="#161b22">
 
     <style>
         html {
@@ -70,7 +69,8 @@
             align-items: center;
             justify-content: center;
             gap: 16px;
-            font-size: 14px;
+            font-family: var(--mono, monospace);
+            font-size: 12px;
         }
 
         .lds-dual-ring {
@@ -106,7 +106,7 @@
 <div id="loading_text">
     <header class="topbar">
         <span class="brand">Full stack</span>
-        <nav class="surfaces" aria-label="Full stack"><a href="guide/">Guide</a><a aria-current="true">IDE</a></nav>
+        <nav class="surfaces" aria-label="Full stack"><a href="../guide/">Guide</a><a aria-current="true">IDE</a></nav>
     </header>
     <div class="startup" role="status">
         <div class="lds-dual-ring"></div>

@@ -282,13 +282,13 @@ impl FullStackApp {
     }
 }
 
-const FIELD_HEIGHT: f32 = 26.0;
+const FIELD_HEIGHT: f32 = 24.0;
 
 fn field_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.horizontal(|ui| {
             ui.set_width(82.0);
-            ui.label(egui::RichText::new(label).size(13.0).color(theme::TEXT_DIM));
+            ui.label(theme::ui(label, theme::TEXT_DIM));
         });
         add(ui);
     });
@@ -303,6 +303,7 @@ fn config_fields(
         // Typing a name overrides the manifest title, so run.toml starts storing it.
         let response = ui.add(
             egui::TextEdit::singleline(&mut config.name)
+                .margin(metrics::FIELD_MARGIN)
                 .id_salt("cfg_name")
                 .font(egui::TextStyle::Monospace)
                 .text_color(theme::TEXT)
@@ -349,6 +350,7 @@ fn config_fields(
     field_row(ui, "Autorun", |ui| {
         ui.add(
             egui::TextEdit::singleline(&mut config.run.autorun)
+                .margin(metrics::FIELD_MARGIN)
                 .id_salt("cfg_autorun")
                 .font(egui::TextStyle::Monospace)
                 .text_color(theme::TEXT)
@@ -451,6 +453,7 @@ fn config_details(
 fn mount_field(ui: &mut egui::Ui, id: &str, buf: &mut String, hint: &str) {
     ui.add(
         egui::TextEdit::singleline(buf)
+            .margin(metrics::FIELD_MARGIN)
             .id_salt(id)
             .font(egui::TextStyle::Monospace)
             .text_color(theme::TEXT)

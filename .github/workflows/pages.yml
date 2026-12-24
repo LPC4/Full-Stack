@@ -55,12 +55,12 @@ jobs:
           fi
 
       - name: Build web app
-        run: trunk build --release --public-url "$PUBLIC_URL"
+        run: trunk build --release --public-url "${PUBLIC_URL}ide/"
 
       - name: Install wasm-pack
         run: cargo install --locked --version 0.15.0 wasm-pack
 
-      # Adds only the Guide-owned trees to Trunk's existing dist directory.
+      # Adds the Guide, its sources and the root redirect beside Trunk's dist/ide.
       - name: Build Guide
         run: cargo run --release -p full_stack_guide -- build --root guide --out dist --rebuild-sandbox
 
@@ -68,7 +68,8 @@ jobs:
         shell: bash
         run: |
           test -s dist/index.html
-          test -s dist/full_stack_bg.wasm
+          test -s dist/ide/index.html
+          test -s dist/ide/full_stack_bg.wasm
           test -s dist/guide/index.html
           test -s dist/guide/sandbox/full_stack_guide_wasm_bg.wasm
 

@@ -14,11 +14,11 @@ mod palette {
 }
 
 pub use palette::{
-    ACCENT, ACCENT_FILL, ACCENT_FILL_HOVER, BEZEL, BORDER, BORDER_MUTED, CANVAS, CHROME, DANGER,
-    SCROLL_HOVER, SELECTION, SURFACE, SURFACE_HOVER, TEXT, TEXT_FAINT, TEXT_MUTED, TEXT_STRONG,
-    WARNING,
+    ACCENT, BEZEL, BORDER, BORDER_MUTED, CANVAS, CHROME, DANGER, SCROLL_HOVER, SELECTION, SURFACE,
+    SURFACE_HOVER, TEXT, TEXT_FAINT, TEXT_MUTED, TEXT_STRONG, WARNING,
 };
 
+pub const SUCCESS: Color32 = palette::SYNTAX_STRING;
 pub const WELL: Color32 = CHROME;
 pub const TERMINAL: Color32 = CANVAS;
 pub const SURFACE_ALT: Color32 = SURFACE_HOVER;
@@ -32,9 +32,8 @@ pub const FIND_MATCH_CURRENT: Color32 = Color32::from_rgba_premultiplied(0x4C, 0
 pub const DANGER_WASH: Color32 = Color32::from_rgba_premultiplied(0x2F, 0x0F, 0x0E, 0x30);
 pub const WARNING_WASH: Color32 = Color32::from_rgba_premultiplied(0x28, 0x1D, 0x06, 0x30);
 
-/// Corner radius for controls, shared with the Guide. Panes stay square.
-pub const RADIUS: u8 = 4;
-pub const UI_TEXT_SIZE: f32 = 13.0;
+pub const UI_TEXT_SIZE: f32 = 12.0;
+const STRONG_FAMILY: &str = "mono-strong";
 
 /// Apply the instrument theme: fonts, dark base, quiet controls, tight spacing. Call once after the egui context exists.
 pub fn apply(ctx: &egui::Context) {
@@ -55,8 +54,8 @@ pub fn apply(ctx: &egui::Context) {
     v.warn_fg_color = WARNING;
     v.error_fg_color = DANGER;
     v.window_stroke = Stroke::new(1.0, HAIRLINE);
-    v.window_corner_radius = egui::CornerRadius::same(RADIUS + 2);
-    v.menu_corner_radius = egui::CornerRadius::same(RADIUS + 2);
+    v.window_corner_radius = egui::CornerRadius::ZERO;
+    v.menu_corner_radius = egui::CornerRadius::ZERO;
     v.selection.bg_fill = SELECTION;
     v.selection.stroke = Stroke::new(1.0, ELECTRIC);
     v.hyperlink_color = ELECTRIC;
@@ -71,7 +70,7 @@ pub fn apply(ctx: &egui::Context) {
         &mut v.widgets.active,
         &mut v.widgets.open,
     ] {
-        w.corner_radius = egui::CornerRadius::same(RADIUS);
+        w.corner_radius = egui::CornerRadius::ZERO;
         w.bg_stroke = Stroke::new(1.0, HAIRLINE);
         w.fg_stroke = Stroke::new(1.0, TEXT);
     }
@@ -79,9 +78,8 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.noninteractive.weak_bg_fill = CHROME;
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
     v.widgets.inactive.bg_fill = SURFACE;
-    v.widgets.inactive.weak_bg_fill = SURFACE;
-    // Matches the button fill, so only recessed fields show an outline at rest.
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0, HAIRLINE_SOFT);
+    // Controls are outlines at rest; a fill means hovered or selected.
+    v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
     v.widgets.hovered.bg_fill = SURFACE_ALT;
     v.widgets.hovered.weak_bg_fill = SURFACE_ALT;
@@ -94,6 +92,9 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.open.weak_bg_fill = SURFACE_ALT;
     v.widgets.open.fg_stroke = Stroke::new(1.0, TEXT_STRONG);
 
+    for role in [egui::TextStyle::Body, egui::TextStyle::Button] {
+        style.text_styles.insert(role, ui_font());
+    }
     let s = &mut style.spacing;
     s.item_spacing = egui::vec2(6.0, 6.0);
     s.button_padding = egui::vec2(8.0, 4.0);
@@ -114,31 +115,36 @@ fn install_fonts(ctx: &egui::Context) {
     use egui::{FontData, FontDefinitions, FontFamily};
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
-        "inter".to_owned(),
-        FontData::from_static(include_bytes!("../../assets/fonts/Inter.ttf")).into(),
-    );
-    fonts.font_data.insert(
         "plex_mono".to_owned(),
         FontData::from_static(include_bytes!("../../assets/fonts/IBMPlexMono-Regular.ttf")).into(),
     );
-    fonts
-        .families
-        .entry(FontFamily::Proportional)
-        .or_default()
-        .insert(0, "inter".to_owned());
-    fonts
-        .families
-        .entry(FontFamily::Monospace)
-        .or_default()
-        .insert(0, "plex_mono".to_owned());
-    // Phosphor Regular matches the weight of Inter's strokes. add_to_fonts wires only Proportional; add
-    // Monospace too, since instrument labels (theme::mono) render there.
+    fonts.font_data.insert(
+        "plex_mono_strong".to_owned(),
+        FontData::from_static(include_bytes!(
+            "../../assets/fonts/IBMPlexMono-SemiBold.ttf"
+        ))
+        .into(),
+    );
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        fonts
+            .families
+            .entry(family)
+            .or_default()
+            .insert(0, "plex_mono".to_owned());
+    }
+    // add_to_fonts wires only Proportional; add Monospace too, since controls and
+    // instrument labels render there.
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     fonts
         .families
         .entry(FontFamily::Monospace)
         .or_default()
         .push("phosphor".to_owned());
+    let mut strong = fonts.families[&FontFamily::Monospace].clone();
+    strong.insert(0, "plex_mono_strong".to_owned());
+    fonts
+        .families
+        .insert(FontFamily::Name(STRONG_FAMILY.into()), strong);
     ctx.set_fonts(fonts);
 }
 
@@ -163,11 +169,18 @@ pub fn sentence(text: &str) -> String {
     first.chain(chars).collect()
 }
 
-/// Interface text: anything that names, explains or is clicked.
+pub fn ui_font() -> FontId {
+    FontId::monospace(UI_TEXT_SIZE)
+}
+
+/// The semibold code face, for the few titles that lead a surface.
+pub fn strong_font(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name(STRONG_FAMILY.into()))
+}
+
+/// Interface text. The whole IDE is set in the code face, so rows never mix two.
 pub fn ui(text: impl Into<String>, color: Color32) -> RichText {
-    RichText::new(text.into())
-        .font(FontId::proportional(UI_TEXT_SIZE))
-        .color(color)
+    RichText::new(text.into()).font(ui_font()).color(color)
 }
 
 /// A zero-padded hex value whose leading zeros recede. Zero itself keeps its last digit.
@@ -217,7 +230,10 @@ mod tests {
         assert_eq!(ctx.theme(), egui::Theme::Dark);
         assert_eq!(style.visuals.panel_fill, CANVAS);
         assert_eq!(style.visuals.widgets.inactive.bg_fill, SURFACE);
-        assert_eq!(style.visuals.widgets.inactive.weak_bg_fill, SURFACE);
+        assert_eq!(
+            style.visuals.widgets.inactive.weak_bg_fill,
+            Color32::TRANSPARENT
+        );
         assert_eq!(style.visuals.text_color(), TEXT);
     }
 }

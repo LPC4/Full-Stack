@@ -5,7 +5,6 @@ use super::{FullStackApp, chrome, metrics};
 use crate::ui::theme;
 use eframe::egui;
 use egui::{Align2, FontId, Sense, pos2, vec2};
-use full_stack::session::MachineState;
 use full_stack::workspace::VPath;
 use virtual_machine::cpu::decoder::{self, DecodedInsn};
 
@@ -96,29 +95,19 @@ impl FullStackApp {
             .min(u64::MAX - (count as u64 * 4 - 1))
             & !3;
         let bytes = live.read_virtual(start, count * 4);
-        let paused = live.state == MachineState::Paused;
         // Resolve source markers up front: the render loop can then show real
         // source text without overlapping the live borrow with a workspace read.
         let markers = self.disasm_source_markers(start, count);
         let reveal = (target_pc, self.debug_workspace.reveals());
         let Some(live) = &mut self.live else { return };
-        ui.add_space(metrics::PANEL_HEADER_PAD_Y);
-        ui.horizontal(|ui| {
-            ui.add_space(metrics::PANEL_INSET_X);
-            if let Some((name, offset)) = live.symbol_near(target_pc) {
-                let tag = if offset == 0 {
-                    name.to_owned()
-                } else {
-                    format!("{name}+{offset:#x}")
-                };
-                ui.label(theme::mono(tag, metrics::STATUS_TEXT_SIZE, theme::TEXT_DIM));
-            }
-            if !paused {
-                ui.label(theme::ui("Pause to step", theme::TEXT_FAINT));
-            }
-        });
-        ui.add_space(metrics::PANEL_HEADER_PAD_BOTTOM);
-        chrome::hairline(ui);
+        if let Some((name, offset)) = live.symbol_near(target_pc) {
+            let tag = if offset == 0 {
+                name.to_owned()
+            } else {
+                format!("{name}+{offset:#x}")
+            };
+            self.debug_workspace.strip_caption(ui, &tag);
+        }
 
         let grid = Grid::new(ui);
         let mut action = None;
@@ -247,10 +236,13 @@ impl FullStackApp {
         }
         ui.add_space(metrics::PANEL_HEADER_PAD_Y);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().interact_size.y = metrics::SEGMENT_HEIGHT;
+            ui.set_row_height(metrics::SEGMENT_HEIGHT);
             ui.add_space(metrics::PANEL_INSET_X);
-            ui.label(theme::ui("Address", theme::TEXT_FAINT));
+            ui.label(theme::ui("Address", theme::TEXT_DIM));
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.memory_view.addr_text)
+                    .margin(metrics::FIELD_MARGIN)
                     .id_salt("memory_addr")
                     .font(egui::TextStyle::Monospace)
                     .text_color(theme::TEXT)
@@ -1164,7 +1156,7 @@ fn hex_row(
                     pos2(x - 2.0, rect.top()),
                     pos2(grid.x(left, byte_col(i) + 2) + 2.0, rect.bottom()),
                 ),
-                2.0,
+                0.0,
                 if first {
                     theme::ELECTRIC
                 } else {
@@ -1207,11 +1199,8 @@ fn hex_row(
 }
 
 fn small_toggle(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let resp = ui.add(egui::Button::new(theme::mono(
-        label,
-        metrics::STATUS_TEXT_SIZE,
-        theme::TEXT,
-    )));
+    let text = theme::ui(label, theme::TEXT);
+    let resp = ui.add(egui::Button::new(text).min_size(vec2(0.0, metrics::SEGMENT_HEIGHT)));
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }

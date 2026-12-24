@@ -196,7 +196,6 @@ impl ConsoleLine {
 impl FullStackApp {
     pub(super) fn terminal_panel(&mut self, ui: &mut egui::Ui, now: f64) {
         self.terminal_header(ui);
-        chrome::hairline(ui);
         if self.terminal.active == TerminalKind::Machine {
             self.machine_terminal(ui, "machine", true);
             return;
@@ -356,12 +355,13 @@ impl FullStackApp {
         // the chrome tier like the editor's tab strip, not to the console below it.
         let band = ui.painter().add(egui::Shape::Noop);
         let band_top = ui.cursor().top();
+        let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
 
-        ui.add_space(metrics::PANEL_HEADER_PAD_Y);
+        // The panel's own separator covers the first pixel.
+        ui.add_space(metrics::HAIRLINE_SIZE);
         let mut close = false;
         ui.horizontal(|ui| {
-            ui.add_space(metrics::PANEL_INSET_X);
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = 0.0;
             terminal_mode_button(
                 ui,
                 &mut self.terminal.active,
@@ -381,55 +381,47 @@ impl FullStackApp {
                 TerminalKind::Problems,
                 "Problems",
             );
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let has_detail = match self.terminal.active {
-                TerminalKind::Output | TerminalKind::Problems => true,
-                TerminalKind::Machine => self.live.is_some(),
-                TerminalKind::Shell => false,
-            };
-            if has_detail {
-                ui.separator();
-            }
-            if self.terminal.active == TerminalKind::Machine
-                && let Some(live) = &self.live
-            {
-                let (label, color) = super::machine_dock::state_style(&live.state);
-                ui.label(theme::ui(label, color));
-            }
-            if self.terminal.active == TerminalKind::Output {
-                ui.label(theme::ui(self.terminal.title(), theme::TEXT_DIM));
-                if let Some((text, color)) = status {
-                    ui.label(theme::ui(text, color));
-                }
-            }
-            if self.terminal.active == TerminalKind::Problems {
-                let (errors, warnings) = self
-                    .stage_cache
-                    .as_ref()
-                    .map(|cache| super::diagnostics::count_levels(&cache.result.diagnostics))
-                    .unwrap_or((0, 0));
-                let (text, color) = match (errors, warnings) {
-                    (0, 0) => ("No problems".to_owned(), theme::TEXT_FAINT),
-                    (e, 0) => (super::diagnostics::tally(e as u64, "error"), theme::DANGER),
-                    (0, w) => (
-                        super::diagnostics::tally(w as u64, "warning"),
-                        theme::WARNING,
-                    ),
-                    (e, w) => (
-                        format!(
-                            "{} \u{00B7} {}",
-                            super::diagnostics::tally(e as u64, "error"),
-                            super::diagnostics::tally(w as u64, "warning")
-                        ),
-                        theme::DANGER,
-                    ),
-                };
-                ui.label(theme::ui(text, color));
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 ui.add_space(metrics::PANEL_INSET_X);
                 if header_glyph(ui, "\u{00D7}").clicked() {
                     close = true;
+                }
+                if self.terminal.active == TerminalKind::Machine
+                    && let Some(live) = &self.live
+                {
+                    let (label, color) = super::machine_dock::state_style(&live.state);
+                    ui.label(theme::ui(label, color));
+                }
+                if self.terminal.active == TerminalKind::Output {
+                    if let Some((text, color)) = status {
+                        ui.label(theme::ui(text, color));
+                    }
+                    ui.label(theme::ui(self.terminal.title(), theme::TEXT_DIM));
+                }
+                if self.terminal.active == TerminalKind::Problems {
+                    let (errors, warnings) = self
+                        .stage_cache
+                        .as_ref()
+                        .map(|cache| super::diagnostics::count_levels(&cache.result.diagnostics))
+                        .unwrap_or((0, 0));
+                    let (text, color) = match (errors, warnings) {
+                        (0, 0) => ("No problems".to_owned(), theme::TEXT_FAINT),
+                        (e, 0) => (super::diagnostics::tally(e as u64, "error"), theme::DANGER),
+                        (0, w) => (
+                            super::diagnostics::tally(w as u64, "warning"),
+                            theme::WARNING,
+                        ),
+                        (e, w) => (
+                            format!(
+                                "{} \u{00B7} {}",
+                                super::diagnostics::tally(e as u64, "error"),
+                                super::diagnostics::tally(w as u64, "warning")
+                            ),
+                            theme::DANGER,
+                        ),
+                    };
+                    ui.label(theme::ui(text, color));
                 }
             });
         });
@@ -437,8 +429,16 @@ impl FullStackApp {
             egui::pos2(ui.max_rect().left(), band_top),
             egui::pos2(ui.max_rect().right(), ui.cursor().top()),
         );
-        ui.painter()
-            .set(band, egui::Shape::rect_filled(strip, 0.0, theme::CHROME));
+        // Behind the tabs, so the front one covers the line and opens onto its body.
+        let line = egui::Stroke::new(1.0, theme::HAIRLINE);
+        ui.painter().set(
+            band,
+            vec![
+                egui::Shape::rect_filled(strip, 0.0, theme::CHROME),
+                egui::Shape::hline(strip.x_range(), strip.bottom() - 0.5, line),
+            ],
+        );
+        ui.spacing_mut().item_spacing.y = spacing;
         if close {
             self.set_terminal_visible(false);
         }
@@ -565,7 +565,11 @@ pub(super) fn console_line(ui: &mut egui::Ui, line: &ConsoleLine) -> Option<(Str
         ui.add(egui::Label::new(theme::mono(
             prefix,
             metrics::STATUS_TEXT_SIZE,
-            theme::TEXT_FAINT,
+            if line.stream == ConsoleStream::Success {
+                theme::SUCCESS
+            } else {
+                theme::TEXT_FAINT
+            },
         )));
         let Some(link) = &line.link else {
             ui.add(
@@ -619,9 +623,9 @@ fn status_chip(vm: &VmExecutionResult) -> (String, egui::Color32) {
 
 fn stream_style(stream: ConsoleStream) -> (&'static str, egui::Color32) {
     match stream {
-        ConsoleStream::Command => ("$", theme::ELECTRIC),
+        ConsoleStream::Command => ("$", theme::TEXT_STRONG),
         ConsoleStream::Info => ("i", theme::TEXT_DIM),
-        ConsoleStream::Success => ("ok", theme::ELECTRIC),
+        ConsoleStream::Success => ("ok", theme::TEXT),
         ConsoleStream::Stdout => (">", theme::TEXT),
         ConsoleStream::Warning => ("!", theme::WARNING),
         ConsoleStream::Error => ("x", theme::DANGER),
@@ -692,10 +696,10 @@ fn hint_pill(ui: &egui::Ui, area: egui::Rect, text: &str) {
     let max = area.right_bottom() - egui::vec2(8.0, 8.0);
     let pill = egui::Rect::from_min_max(max - galley.size() - 2.0 * pad, max);
     let painter = ui.painter();
-    painter.rect_filled(pill, theme::RADIUS, theme::SURFACE);
+    painter.rect_filled(pill, 0.0, theme::SURFACE);
     painter.rect_stroke(
         pill,
-        theme::RADIUS,
+        0.0,
         egui::Stroke::new(1.0, theme::HAIRLINE),
         egui::StrokeKind::Inside,
     );
