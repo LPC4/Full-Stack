@@ -1,5 +1,6 @@
 ; Stride-1 walk over a 64 KiB array: near-perfect L1 hit rate, so
 ; realistic memory latency barely changes total cycles.
+
 console := import("console")
 
 main: () -> i32 {

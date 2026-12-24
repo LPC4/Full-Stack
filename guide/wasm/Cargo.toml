@@ -18,7 +18,7 @@ riscv_model = { path = "../../crates/riscv-model" }
 hll_to_ir = { path = "../../crates/hll-to-ir" }
 ir_to_asm = { path = "../../crates/ir-to-asm" }
 virtual_machine = { path = "../../crates/virtual-machine" }
-fs_utils = { path = "../../crates/fs-utils" }
+syntax_highlight = { path = "../../crates/fs-utils/syntax-highlight" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2.100"

@@ -3,3 +3,6 @@
 [env]
 RUST_LOG = "info"
 
+[alias]
+# Format every HLL and assembly source; add `--check` to only report.
+fmt-hll = "run --quiet --no-default-features --bin fsc -- fmt"

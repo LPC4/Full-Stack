@@ -16,7 +16,7 @@ main: () -> i32 {
     if total != 36 { return 6 }
 
     sub: u8[] = s[1..4]
-    if sub[0] != 2 or sub[2] != 4 { return 7 }
+    if sub[0] != 2 || sub[2] != 4 { return 7 }
 
     tail: u8[] = s[6..=7]
     if tail.len != 2 { return 8 }

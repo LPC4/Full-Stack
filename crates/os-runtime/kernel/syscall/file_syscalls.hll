@@ -1,7 +1,7 @@
 ; Filesystem-facing syscall handlers.
 
-layout := import("kernel/core/kernel_abi.hll")
-files := import("kernel/fs/files.hll")
+layout      := import("kernel/core/kernel_abi.hll")
+files       := import("kernel/fs/files.hll")
 user_memory := import("kernel/mm/user_memory.hll")
 
 tasks := import("kernel/sched/tasks.hll")
@@ -68,8 +68,8 @@ export file_syscalls_rename: (frame: layout.TrapFrame*) -> layout.SysAction {
     new_path: u8[256] = []
     old_len: u64 = frame.x11
     new_len: u64 = frame.x13
-    if user_memory.copy_path(tasks.current_root(), frame.x10 as u8*, old_len, &old_path[0]) < 0 or
-       user_memory.copy_path(tasks.current_root(), frame.x12 as u8*, new_len, &new_path[0]) < 0 {
+    if user_memory.copy_path(tasks.current_root(), frame.x10 as u8*, old_len, &old_path[0]) < 0 ||
+            user_memory.copy_path(tasks.current_root(), frame.x12 as u8*, new_len, &new_path[0]) < 0 {
         return fail(frame)
     }
     frame.x10 = files.rename(old_path[0..old_len], new_path[0..new_len]) as u64
@@ -88,7 +88,7 @@ export file_syscalls_readdir: (frame: layout.TrapFrame*) -> layout.SysAction {
     result: i64 = files.readdir(path[0..path_len], frame.x12, name[..])
     if result >= 0 {
         name_len: u64 = (result as u64) >> 8
-        if name_len > out_len or user_memory.validate(tasks.current_root(), out, name_len, 1) == 0 {
+        if name_len > out_len || user_memory.validate(tasks.current_root(), out, name_len, 1) == 0 {
             return fail(frame)
         }
         for index in 0..name_len {

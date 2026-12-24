@@ -1,11 +1,11 @@
 ; Process lifecycle and scheduling facade.
 
-layout    := import("kernel/core/kernel_abi.hll")
-files     := import("kernel/fs/files.hll")
+layout      := import("kernel/core/kernel_abi.hll")
+files       := import("kernel/fs/files.hll")
 framebuffer := import("kernel/arch/riscv64/framebuffer.hll")
-process   := import("kernel/sched/process.hll")
-scheduler := import("kernel/sched/scheduler.hll")
-system    := import("kernel/arch/riscv64/system.hll")
+process     := import("kernel/sched/process.hll")
+scheduler   := import("kernel/sched/scheduler.hll")
+system      := import("kernel/arch/riscv64/system.hll")
 
 ; --- Public API ---
 

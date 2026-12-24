@@ -12,6 +12,7 @@ fn class_name(class: Class) -> Option<&'static str> {
         Class::Comment => Some("tk-cmt"),
         Class::Label => Some("tk-lbl"),
         Class::Register => Some("tk-reg"),
+        Class::ControlRegister => Some("tk-csr"),
         Class::Bracket => Some("tk-brk"),
         Class::Directive => Some("tk-dir"),
         Class::Identifier => Some("tk-id"),

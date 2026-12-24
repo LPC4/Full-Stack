@@ -1,9 +1,11 @@
 ; Interactive shell, pid 1.
+
 console := import("console")
-sys := import("sys")
-cstr := import("cstr")
-ascii := import("ascii")
+sys     := import("sys")
+cstr    := import("cstr")
+ascii   := import("ascii")
 fileops := import("./shell_fileops.hll")
+
 enum ShellCommand {
     Exit
     Cd
@@ -61,7 +63,6 @@ sh_decode: (text: u8[]) -> ShellCommand {
         _ -> ShellCommand.Unknown
     }
 }
-
 
 sh_len: (text: u8*, capacity: u64) -> u64 {
     len: u64 = 0

@@ -1,43 +1,43 @@
 ; Trap-facing syscall dispatch facade. See OS specification chapter 7.
 
-layout       := import("kernel/core/kernel_abi.hll")
-files        := import("kernel/fs/files.hll")
-file_calls   := import("kernel/syscall/file_syscalls.hll")
-io_calls     := import("kernel/syscall/io_syscalls.hll")
-klog         := import("klog")
-memory_calls := import("kernel/syscall/memory_syscalls.hll")
+layout        := import("kernel/core/kernel_abi.hll")
+files         := import("kernel/fs/files.hll")
+file_calls    := import("kernel/syscall/file_syscalls.hll")
+io_calls      := import("kernel/syscall/io_syscalls.hll")
+klog          := import("klog")
+memory_calls  := import("kernel/syscall/memory_syscalls.hll")
 process_calls := import("kernel/syscall/process_syscalls.hll")
-tasks        := import("kernel/sched/tasks.hll")
-trace        := import("kernel/syscall/syscall_trace.hll")
-user_memory  := import("kernel/mm/user_memory.hll")
+tasks         := import("kernel/sched/tasks.hll")
+trace         := import("kernel/syscall/syscall_trace.hll")
+user_memory   := import("kernel/mm/user_memory.hll")
 
 ; --- State ---
 
-const SYSCALL_YIELD = 2
+const SYSCALL_YIELD     = 2
 const SYSCALL_FTRUNCATE = 46
-const SYSCALL_OPEN = 56
-const SYSCALL_CLOSE = 57
-const SYSCALL_LSEEK = 62
-const SYSCALL_READ = 63
-const SYSCALL_WRITE = 64
-const SYSCALL_RENAME = 82
-const SYSCALL_MKDIR = 83
-const SYSCALL_EXIT = 93
-const SYSCALL_KILL = 129
-const SYSCALL_BRK = 214
-const SYSCALL_FORK = 220
-const SYSCALL_WAIT = 260
-const SYSCALL_WAITPID = 261
+const SYSCALL_OPEN      = 56
+const SYSCALL_CLOSE     = 57
+const SYSCALL_LSEEK     = 62
+const SYSCALL_READ      = 63
+const SYSCALL_WRITE     = 64
+const SYSCALL_RENAME    = 82
+const SYSCALL_MKDIR     = 83
+const SYSCALL_EXIT      = 93
+const SYSCALL_KILL      = 129
+const SYSCALL_BRK       = 214
+const SYSCALL_FORK      = 220
+const SYSCALL_WAIT      = 260
+const SYSCALL_WAITPID   = 261
 
-const SYSCALL_READCHAR = 100
-const SYSCALL_READDIR = 101
-const SYSCALL_STAT = 102
-const SYSCALL_EXEC = 103
-const SYSCALL_PIDALIVE = 104
-const SYSCALL_UNLINK = 105
-const SYSCALL_RMDIR = 106
-const SYSCALL_MAPFB = 107
-const SYSCALL_POLLKEY = 108
+const SYSCALL_READCHAR   = 100
+const SYSCALL_READDIR    = 101
+const SYSCALL_STAT       = 102
+const SYSCALL_EXEC       = 103
+const SYSCALL_PIDALIVE   = 104
+const SYSCALL_UNLINK     = 105
+const SYSCALL_RMDIR      = 106
+const SYSCALL_MAPFB      = 107
+const SYSCALL_POLLKEY    = 108
 const SYSCALL_EXEC_REDIR = 110
 
 ; --- Public API ---

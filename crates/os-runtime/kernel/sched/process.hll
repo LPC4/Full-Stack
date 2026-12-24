@@ -1,37 +1,36 @@
 ; Process construction and control-block access.
 
-layout  := import("kernel/core/kernel_abi.hll")
-config  := import("kernel/core/kernel_config.hll")
-heap    := import("kernel/mm/kernel_heap.hll")
-mem     := import("mem")
-pages   := import("kernel/mm/physical_pages.hll")
+layout        := import("kernel/core/kernel_abi.hll")
+config        := import("kernel/core/kernel_config.hll")
+heap          := import("kernel/mm/kernel_heap.hll")
+mem           := import("mem")
+pages         := import("kernel/mm/physical_pages.hll")
 address_space := import("kernel/mm/address_space.hll")
-runtime := import("runtime")
-klog    := import("klog")
-alloc   := import("alloc")
+runtime       := import("runtime")
+klog          := import("klog")
+alloc         := import("alloc")
 
 ; --- State ---
 
 struct ProcessState {
-    next_pid: u64,
+    next_pid: u64
 }
 
 const USER_STACK_BASE = 0x80000000
 
 process_bookkeeping: ProcessState = {
-    .next_pid = 1,
+    .next_pid = 1
 }
 
 ; --- Public API ---
 
 export process_init: () {
     process_bookkeeping.next_pid = 1
-    if size_of<layout.Pcb>() != PCB_SIZE or size_of<layout.TrapFrame>() != TF_BYTES {
+    if size_of<layout.Pcb>() != PCB_SIZE || size_of<layout.TrapFrame>() != TF_BYTES {
         runtime.panic("kernel layout mismatch".ptr)
     }
     klog.ok("process subsystem ready".ptr)
 }
-
 
 export process_create: (entry_pc: u64) -> layout.Pcb* {
     return process_create_at(entry_pc, USER_STACK_BASE)
@@ -67,7 +66,7 @@ process_create_at: (entry_pc: u64, stack_top: u64) -> layout.Pcb* {
         return null
     }
 
-    stack_pages:  u64 = 4
+    stack_pages: u64 = 4
     last_page_pa: u64 = 0
     for sp_i in 0..stack_pages {
         page_pa: u8* = pages.alloc()
@@ -79,10 +78,10 @@ process_create_at: (entry_pc: u64, stack_top: u64) -> layout.Pcb* {
         mem.set(page_pa, 0, 4096)
         if address_space.try_map(root_pa, page_va, page_pa as u64,
             config.PTE_READ + config.PTE_WRITE + config.PTE_USER) == 0 {
-            pages.free(page_pa)
-            process_destroy(pcb)
-            return null
-        }
+                pages.free(page_pa)
+                process_destroy(pcb)
+                return null
+            }
         last_page_pa = page_pa as u64
     }
     pcb.user_stack_pa = last_page_pa

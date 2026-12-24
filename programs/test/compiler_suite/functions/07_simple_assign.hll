@@ -5,4 +5,3 @@ test_simple: () -> i32 {
     q = 5
     return q
 }
-

@@ -11,9 +11,11 @@ impl Rect {
     make: (width: i32, height: i32) -> Rect {
         return Rect { .width = width, .height = height }
     }
+
     area: (self: Rect*) -> i32 {
         return self.width * self.height
     }
+
     scaled: (self: Rect*, k: i32) -> i32 {
         return self.area() * k
     }

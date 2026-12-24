@@ -15,7 +15,7 @@ pub use encoding::{
     register_register_instruction,
 };
 pub use registers::{
-    FLOAT_REGISTER_NAMES, FpReg, INTEGER_REGISTER_NAMES, IntReg, float_register_name,
+    FLOAT_REGISTER_NAMES, FpReg, INTEGER_REGISTER_NAMES, IntReg, csr_address, float_register_name,
     integer_register_name, is_register_name,
 };
 

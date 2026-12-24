@@ -1,5 +1,6 @@
 ; Tight loop over a tiny leaf call: prologue/epilogue overhead dominates,
 ; so omitting the frame pointer is directly visible.
+
 console := import("console")
 
 leaf: (x: i64) -> i64 {

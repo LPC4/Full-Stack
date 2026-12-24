@@ -34,7 +34,7 @@ range_len: (r: Range) -> i32 {
 }
 
 range_contains: (r: Range, v: i32) -> bool {
-    return v >= r.lo and v <= r.hi
+    return v >= r.lo && v <= r.hi
 }
 
 clamp_to: (r: Range, v: i32) -> i32 {
@@ -59,7 +59,7 @@ main: () -> i32 {
 
     ; --- struct pass-by-value (dot product) ---
     b: Vec2 = make_vec(1, 2)
-    d: i32 = dot(a, b)     ; 3*1 + 4*2 = 11
+    d: i32 = dot(a, b)  ; 3*1 + 4*2 = 11
     if d != 11 { return 3 }
 
     ; --- struct returned by value, used without destructuring ---
@@ -75,7 +75,7 @@ main: () -> i32 {
     ; --- second destructure, different values ---
     { quotient: i32, remainder: i32 } = div_rem(100, 7)
     if quotient != 14 { return 8 }
-    if remainder !=  2 { return 9 }
+    if remainder != 2 { return 9 }
 
     ; --- destructure from local variable (address-mode path, not spill) ---
     { x: i32, y: i32 } = a
@@ -83,7 +83,7 @@ main: () -> i32 {
     if y != 4 { return 11 }
 
     ; --- partial destructure (only one field) ---
-    { x: i32 } = scaled    ; x = 6, y intentionally ignored
+    { x: i32 } = scaled  ; x = 6, y intentionally ignored
     if x != 6 { return 12 }
 
     ; --- order-independent field binding ---
@@ -100,28 +100,28 @@ main: () -> i32 {
     if rlen != 40 { return 17 }
 
     ; --- bool return from struct-taking function ---
-    inside:  bool = range_contains(rng, 30)
+    inside: bool = range_contains(rng, 30)
     outside: bool = range_contains(rng, 60)
-    if inside  == false { return 18 }
-    if outside == true  { return 19 }
+    if inside == false { return 18 }
+    if outside == true { return 19 }
 
     ; --- clamp via struct parameter ---
     clo: i32 = clamp_to(rng, 0 - 5)
     cmid: i32 = clamp_to(rng, 25)
-    chi:  i32 = clamp_to(rng, 99)
-    if clo  != 10 { return 20 }
+    chi: i32 = clamp_to(rng, 99)
+    if clo != 10 { return 20 }
     if cmid != 25 { return 21 }
-    if chi  != 50 { return 22 }
+    if chi != 50 { return 22 }
 
     ; --- add_vec and use result directly ---
-    sum_vec: Vec2 = add_vec(a, c)   ; a=(3,4), c=(10,20) -> (13,24)
+    sum_vec: Vec2 = add_vec(a, c)  ; a=(3,4), c=(10,20) -> (13,24)
     if sum_vec.x != 13 { return 23 }
     if sum_vec.y != 24 { return 24 }
 
     ; --- inline anonymous struct literal and destructure ---
     inline: { lo: i32, hi: i32 } = { .lo = 7, .hi = 42 }
     { lo: i32, hi: i32 } = inline
-    if lo !=  7 { return 25 }
+    if lo != 7 { return 25 }
     if hi != 42 { return 26 }
 
     ; --- struct pointer parameter: zero_vec writes through pointer ---

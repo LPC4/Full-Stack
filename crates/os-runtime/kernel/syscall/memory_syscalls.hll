@@ -9,8 +9,9 @@ pages         := import("kernel/mm/physical_pages.hll")
 tasks         := import("kernel/sched/tasks.hll")
 
 ; --- State ---
-const USER_HEAP_BASE = 0x60000000
-const USER_ARG_BASE = 0x7FF00000
+
+const USER_HEAP_BASE  = 0x60000000
+const USER_ARG_BASE   = 0x7FF00000
 const USER_HEAP_FLAGS = config.PTE_READ + config.PTE_WRITE + config.PTE_USER
 
 ; --- Public API ---

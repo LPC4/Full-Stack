@@ -209,6 +209,7 @@ fsc link       main.hll utils.hll -o program.elf  # compile and link multiple so
 fsc run        program.hll                        # compile and run on the VM
 fsc run        program.s                          # load raw assembly text
 fsc run        kernel.elf                         # load a pre-linked ELF
+fsc fmt                                           # format every .hll and .s file here
 ```
 
 
@@ -224,7 +225,9 @@ fsc run        kernel.elf                         # load a pre-linked ELF
 | `crates/riscv-model/` | Shared RISC-V register definitions and instruction encodings |
 | `crates/virtual-machine/` | VM: 5-stage CPU pipeline, caches, MMU, devices, bus |
 | `crates/os-runtime/` | Boot firmware, kernel sources, and standard library |
-| `crates/fs-utils/` | Shared `.build` manifest parser and syntax highlighting |
+| `crates/fs-utils/` | Shared `.build` manifest parser |
+| `crates/fs-utils/source-fmt/` | Formatter for HLL and assembly sources (`cargo fmt-hll`) |
+| `crates/fs-utils/syntax-highlight/` | Syntax highlighting shared by the IDE and the Guide |
 | `programs/user/` | Boot-FS userspace tools, demos, samples, and fixtures |
 | `programs/example/` | Host-compiled example HLL programs, one folder per program |
 | `programs/lessons/` | Guided RISC-V assembly lessons, one folder per lesson |

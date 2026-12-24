@@ -12,10 +12,10 @@ types       := import("kernel/fs/fs_types.hll")
 ; --- State ---
 
 filesystem: types.FileSystemState = {
-    .image_base = 0,
-    .image_size = 0,
-    .fd_table_pa = 0,
-    .ready = 0,
+    .image_base  = 0
+    .image_size  = 0
+    .fd_table_pa = 0
+    .ready       = 0
 }
 
 ; --- Public API ---
@@ -154,15 +154,14 @@ status: (result: Result<i64, types.FsError>) -> i64 {
     }
 }
 
-
 ready: () -> bool {
     return filesystem.ready != 0
 }
 
 verify_layouts: () {
     if size_of<types.DiskInode>() != types.FS_INODE_SIZE ||
-       size_of<types.DiskDirEntry>() != types.FS_DIRENT_SIZE ||
-       size_of<types.OpenFile>() != types.FS_FD_ENTRY_SIZE {
+            size_of<types.DiskDirEntry>() != types.FS_DIRENT_SIZE ||
+            size_of<types.OpenFile>() != types.FS_FD_ENTRY_SIZE {
         runtime.panic("filesystem layout mismatch".ptr)
     }
 }

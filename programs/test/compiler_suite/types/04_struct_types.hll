@@ -1,6 +1,6 @@
 ; Struct types with f32 fields, mutated through a pointer parameter.
 struct Point {
-    x: f32,
+    x: f32
     y: f32
 }
 
@@ -10,5 +10,3 @@ calc_offset: (p: Point*, shift: f32) -> f32 {
 
     return p.x * p.y
 }
-
-

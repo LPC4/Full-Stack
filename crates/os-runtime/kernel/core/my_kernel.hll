@@ -1,38 +1,40 @@
 ; Kernel initialization and boot orchestration.
 
-layout       := import("kernel/core/kernel_abi.hll")
-config       := import("kernel/core/kernel_config.hll")
-heap_backend := import("heap_backend")
-heap         := import("kernel/mm/kernel_heap.hll")
-klog         := import("klog")
-system       := import("kernel/arch/riscv64/system.hll")
-timer        := import("kernel/arch/riscv64/timer.hll")
-plic         := import("kernel/arch/riscv64/interrupt_controller.hll")
-csr          := import("kernel/arch/riscv64/csr.hll")
-mem          := import("mem")
-trap_entry   := import("kernel/trap/trap_entry.hll")
-pages        := import("kernel/mm/physical_pages.hll")
+layout        := import("kernel/core/kernel_abi.hll")
+config        := import("kernel/core/kernel_config.hll")
+heap_backend  := import("heap_backend")
+heap          := import("kernel/mm/kernel_heap.hll")
+klog          := import("klog")
+system        := import("kernel/arch/riscv64/system.hll")
+timer         := import("kernel/arch/riscv64/timer.hll")
+plic          := import("kernel/arch/riscv64/interrupt_controller.hll")
+csr           := import("kernel/arch/riscv64/csr.hll")
+mem           := import("mem")
+trap_entry    := import("kernel/trap/trap_entry.hll")
+pages         := import("kernel/mm/physical_pages.hll")
 address_space := import("kernel/mm/address_space.hll")
-checks       := import("kernel/core/checks.hll")
-tasks        := import("kernel/sched/tasks.hll")
-files        := import("kernel/fs/files.hll")
+checks        := import("kernel/core/checks.hll")
+tasks         := import("kernel/sched/tasks.hll")
+files         := import("kernel/fs/files.hll")
 
 ; --- State ---
+
 const USER_BINARY_PA = 0x87F00000
 const USER_META_PA   = 0x87EFF000
 const USER_CODE_VA   = 0x40000000
 
 struct InjectedUserImage {
-    entry: u64,
-    size: u64,
+    entry: u64
+    size: u64
 }
 
 struct InjectedFileSystem {
-    base: u64,
-    size: u64,
+    base: u64
+    size: u64
 }
 
 ; --- Public API ---
+
 kmain: () {
     boot_console()
     boot_traps()

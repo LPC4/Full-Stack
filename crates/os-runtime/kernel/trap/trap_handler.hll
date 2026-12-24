@@ -1,14 +1,14 @@
 ; Central trap dispatch: interrupts (timer/external) and U-mode ecalls. See OS spec ch.5/6.
 
-layout    := import("kernel/core/kernel_abi.hll")
-runtime   := import("runtime")
-klog      := import("klog")
-timer     := import("kernel/arch/riscv64/timer.hll")
-plic      := import("kernel/arch/riscv64/interrupt_controller.hll")
-csr       := import("kernel/arch/riscv64/csr.hll")
-uart      := import("kernel/arch/riscv64/uart.hll")
-syscalls  := import("kernel/syscall/syscalls.hll")
-tasks     := import("kernel/sched/tasks.hll")
+layout   := import("kernel/core/kernel_abi.hll")
+runtime  := import("runtime")
+klog     := import("klog")
+timer    := import("kernel/arch/riscv64/timer.hll")
+plic     := import("kernel/arch/riscv64/interrupt_controller.hll")
+csr      := import("kernel/arch/riscv64/csr.hll")
+uart     := import("kernel/arch/riscv64/uart.hll")
+syscalls := import("kernel/syscall/syscalls.hll")
+tasks    := import("kernel/sched/tasks.hll")
 
 ; --- State ---
 

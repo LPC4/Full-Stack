@@ -180,10 +180,13 @@ addr: i32* = &nums[0]        ; explicit address
 
 ```hll
 struct Point {
-    x: f32,
-    y: f32,
+    x: f32
+    y: f32
 }
 ```
+
+Struct fields, enum variants and struct-literal fields are separated by a comma, a newline or
+both. Entries on the same line need the comma; at the end of a line it is optional.
 
 A struct literal is `.field = expr` pairs in braces, optionally prefixed by the type name. A
 literal must set every field unless it ends with `..`, which zero-fills the fields it leaves
@@ -977,9 +980,11 @@ external_decl  = "external" identifier ":" [ type_params ] "(" [ param_list ] ")
                  [ "->" type ];
 binding_decl   = identifier ":" type "=" expression
                | identifier ":=" expression;
-struct_decl    = "struct" identifier [ type_params ] "{" [ field_decl { "," field_decl }
+struct_decl    = "struct" identifier [ type_params ] "{" [ field_decl { separator field_decl }
                  [ "," ] ] "}";
-enum_decl      = "enum" identifier [ type_params ] "{" variant { "," variant } "}";
+enum_decl      = "enum" identifier [ type_params ] "{" variant { separator variant }
+                 [ "," ] "}";
+separator      = "," | newline;
 variant        = identifier [ "(" type { "," type } ")" ];
 type_decl      = "type" identifier [ type_params ] "=" type;
 const_decl     = "const" identifier "=" expression;
@@ -991,7 +996,7 @@ type           = primitive_type | identifier [ type_args ] | dyn_type | struct_d
                | function_pointer_type | array_type | slice_type | pointer_type;
 dyn_type       = "dyn" identifier;
 type_args      = "<" type { "," type } ">";
-struct_def     = "{" [ field_decl { "," field_decl } [ "," ] ] "}";
+struct_def     = "{" [ field_decl { separator field_decl } [ "," ] ] "}";
 function_pointer_type = "fn" "(" [ type { "," type } ] ")" [ "->" type ];
 array_type     = type "[" integer "]";
 slice_type     = type "[" "]";
@@ -1041,7 +1046,8 @@ primary_expr   = identifier [ type_args ] | literal | "(" expression ")"
 new_expr       = "new" "(" type [ "," expression ] ")";
 array_literal  = "[" [ expression { "," expression } ] "]";
 struct_literal = [ identifier ] "{" [ literal_body ] "}";
-literal_body   = field_init { "," field_init } [ "," [ ".." ] ] | "..";
+literal_body   = field_init { separator field_init }
+                 [ separator ".." | "," ] | "..";
 field_init     = "." identifier "=" expression;
 ```
 
@@ -1059,8 +1065,8 @@ field_init     = "." identifier "=" expression;
 | 8 | `\|` (bitwise) | Left |
 | 9 | `< <= > >=` | Left |
 | 10 | `== !=` | Left |
-| 11 | `and` | Left |
-| 12 | `or` | Left |
+| 11 | `&&` (logical, also spelled `and`) | Left |
+| 12 | `\|\|` (logical, also spelled `or`) | Left |
 | 13 | `=` and compound assignment | Right |
 
 The bitwise operators bind tighter than the comparisons, unlike C: `flags & MASK == 0` is

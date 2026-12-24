@@ -1,6 +1,6 @@
 ; Test for pointer-heavy control flow across stack and heap nodes
 struct Node {
-    value: i32,
+    value: i32
     next: Node*
 }
 

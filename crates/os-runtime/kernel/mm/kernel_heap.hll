@@ -1,6 +1,6 @@
 ; Infallible kernel allocation over the selected allocator backend.
 
-alloc := import("alloc")
+alloc   := import("alloc")
 runtime := import("runtime")
 
 ; --- Public API ---

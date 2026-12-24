@@ -1,14 +1,15 @@
 ; ET_REL object writer for as.hll.
+
 as_state := import("./as.hll")
-cstr := import("cstr")
-text := import("../../lib/text.hll")
+cstr     := import("cstr")
+text     := import("../../lib/text.hll")
 
 ; Object symbol table: null, locals, globals, then undefined externals.
 struct Symbol {
-    name: u8[16],
-    value: i64,
-    shndx: i64,
-    name_off: i64,
+    name: u8[16]
+    value: i64
+    shndx: i64
+    name_off: i64
 }
 
 symbols: Symbol[128] = []
@@ -155,15 +156,15 @@ export write_object: () -> u64 {
     as_state.out[4] = 2 as u8
     as_state.out[5] = 1 as u8
     as_state.out[6] = 1 as u8
-    as_state.wr_le(16, 1, 2)            ; e_type = ET_REL
-    as_state.wr_le(18, 243, 2)          ; e_machine = EM_RISCV
-    as_state.wr_le(20, 1, 4)            ; e_version
-    as_state.wr_le(40, shoff, 8)        ; e_shoff
-    as_state.wr_le(48, 5, 4)            ; e_flags
-    as_state.wr_le(52, 64, 2)           ; e_ehsize
-    as_state.wr_le(58, 64, 2)           ; e_shentsize
-    as_state.wr_le(60, 7, 2)            ; e_shnum
-    as_state.wr_le(62, 6, 2)            ; e_shstrndx (.shstrtab)
+    as_state.wr_le(16, 1, 2)      ; e_type = ET_REL
+    as_state.wr_le(18, 243, 2)    ; e_machine = EM_RISCV
+    as_state.wr_le(20, 1, 4)      ; e_version
+    as_state.wr_le(40, shoff, 8)  ; e_shoff
+    as_state.wr_le(48, 5, 4)      ; e_flags
+    as_state.wr_le(52, 64, 2)     ; e_ehsize
+    as_state.wr_le(58, 64, 2)     ; e_shentsize
+    as_state.wr_le(60, 7, 2)      ; e_shnum
+    as_state.wr_le(62, 6, 2)      ; e_shstrndx (.shstrtab)
 
     ; --- Sections ---
     out_bytes(text_off, as_state.code, as_state.code_len)
@@ -174,9 +175,9 @@ export write_object: () -> u64 {
         rn: u8[] = cstr.view(r as u8*, 16)
         eoff: u64 = rela_off + (ri as u64) * 24
         rtype: u64 = match r.kind {
-            Jal       -> 17
+            Jal -> 17
             PcrelHi20 -> 23
-            _         -> 19
+            _ -> 19
         }
         sidx: i64 = sym_index(rn)
         if sidx < 0 {
@@ -210,12 +211,12 @@ export write_object: () -> u64 {
     }
 
     ; --- Section headers ---
-    wr_shdr(shoff + 64, 1, 1, 6, text_off, as_state.code_len, 0, 0, 0)        ; .text PROGBITS A|X
-    wr_shdr(shoff + 128, 7, 1, 3, data_off, as_state.data_len, 0, 0, 0)       ; .data PROGBITS A|W
-    wr_shdr(shoff + 192, 13, 4, 0, rela_off, rela_len, 4, 1, 24)     ; .rela.text -> symtab/.text
-    wr_shdr(shoff + 256, 24, 2, 0, symtab_off, symtab_len, 5, first_global as u64, 24) ; .symtab
-    wr_shdr(shoff + 320, 32, 3, 0, strtab_off, strtab_len, 0, 0, 0)  ; .strtab
-    wr_shdr(shoff + 384, 40, 3, 0, shstr_off, shstr_len, 0, 0, 0)    ; .shstrtab
+    wr_shdr(shoff + 64, 1, 1, 6, text_off, as_state.code_len, 0, 0, 0)                  ; .text PROGBITS A|X
+    wr_shdr(shoff + 128, 7, 1, 3, data_off, as_state.data_len, 0, 0, 0)                 ; .data PROGBITS A|W
+    wr_shdr(shoff + 192, 13, 4, 0, rela_off, rela_len, 4, 1, 24)                        ; .rela.text -> symtab/.text
+    wr_shdr(shoff + 256, 24, 2, 0, symtab_off, symtab_len, 5, first_global as u64, 24)  ; .symtab
+    wr_shdr(shoff + 320, 32, 3, 0, strtab_off, strtab_len, 0, 0, 0)                     ; .strtab
+    wr_shdr(shoff + 384, 40, 3, 0, shstr_off, shstr_len, 0, 0, 0)                       ; .shstrtab
 
     return shoff + 448
 }

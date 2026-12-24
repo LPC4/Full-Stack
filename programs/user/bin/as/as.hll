@@ -1,24 +1,24 @@
 ; In-VM RV64I assembler: `as <src> <out>`.
 
 console := import("console")
-sys := import("sys")
-cstr := import("cstr")
-object := import("./as_object.hll")
-text := import("../../lib/text.hll")
+sys     := import("sys")
+cstr    := import("cstr")
+object  := import("./as_object.hll")
+text    := import("../../lib/text.hll")
 runtime := import("runtime")
 
 const USER_CODE_BASE = 0x40000000
-const HDR = 4096
-const PAD = 32
+const HDR            = 4096
+const PAD            = 32
 
 struct Token {
-    bytes: u8[24],
-    len: u64,
+    bytes: u8[24]
+    len: u64
 }
 
 struct MemOperand {
-    imm: i64,
-    reg: i64,
+    imm: i64
+    reg: i64
 }
 
 enum Directive {
@@ -95,6 +95,7 @@ enum Opcode {
 }
 
 ; --- Assembly state ---
+
 src: u8* = null
 src_len: u64 = 0
 export code: u8* = null
@@ -112,6 +113,7 @@ ntok: i64 = 0
 err_flag: i64 = 0
 
 ; --- Object mode ---
+
 obj_mode: i64 = 0
 glbl_names: u8* = null
 glbl_count: i64 = 0
@@ -135,10 +137,10 @@ export fail: (msg: u8*) {
 
 is_sep: (c: u8) -> i64 {
     return match c {
-        ' '  -> 1
+        ' ' -> 1
         '\t' -> 1
-        ','  -> 1
-        _    -> 0
+        ',' -> 1
+        _ -> 0
     }
 }
 
@@ -281,39 +283,39 @@ parse_imm: (token: u8[]) -> i64 {
     v: i64 = 0
     if i < token.len {
         if token[i] == '0' {
-        if i + 1 < token.len {
-        if token[i + 1] == 'x' {
-            i = i + 2
-            while i < token.len {
-                c: u8 = token[i]
-                d: i64 = -1
-                if c >= '0' {
-                    if c <= '9' {
-                        d = c as i64 - '0'
+            if i + 1 < token.len {
+                if token[i + 1] == 'x' {
+                    i = i + 2
+                    while i < token.len {
+                        c: u8 = token[i]
+                        d: i64 = -1
+                        if c >= '0' {
+                            if c <= '9' {
+                                d = c as i64 - '0'
+                            }
+                        }
+                        if c >= 'a' {
+                            if c <= 'f' {
+                                d = c as i64 - 87
+                            }
+                        }
+                        if c >= 'A' {
+                            if c <= 'F' {
+                                d = c as i64 - 55
+                            }
+                        }
+                        if d < 0 {
+                            break
+                        }
+                        v = v * 16 + d
+                        i = i + 1
                     }
-                }
-                if c >= 'a' {
-                    if c <= 'f' {
-                        d = c as i64 - 87
+                    if neg == 1 {
+                        return 0 - v
                     }
+                    return v
                 }
-                if c >= 'A' {
-                    if c <= 'F' {
-                        d = c as i64 - 55
-                    }
-                }
-                if d < 0 {
-                    break
-                }
-                v = v * 16 + d
-                i = i + 1
             }
-            if neg == 1 {
-                return 0 - v
-            }
-            return v
-        }
-        }
         }
     }
     while i < token.len {
@@ -480,12 +482,12 @@ export wr_le: (off: u64, val: u64, n: u64) {
 
 enc_r: (rd: i64, rs1: i64, rs2: i64, funct3: i64, funct7: i64) -> u32 {
     return ((funct7 as u32) << 25) | ((rs2 as u32) << 20) | ((rs1 as u32) << 15)
-         | ((funct3 as u32) << 12) | ((rd as u32) << 7) | (0x33 as u32)
+        | ((funct3 as u32) << 12) | ((rd as u32) << 7) | (0x33 as u32)
 }
 
 enc_i: (rd: i64, rs1: i64, imm: i64, funct3: i64, opcode: i64) -> u32 {
     return (((imm as u32) & 0xFFF) << 20) | ((rs1 as u32) << 15)
-         | ((funct3 as u32) << 12) | ((rd as u32) << 7) | (opcode as u32)
+        | ((funct3 as u32) << 12) | ((rd as u32) << 7) | (opcode as u32)
 }
 
 enc_b: (rs1: i64, rs2: i64, imm: i64, funct3: i64) -> u32 {
@@ -495,7 +497,7 @@ enc_b: (rs1: i64, rs2: i64, imm: i64, funct3: i64) -> u32 {
     i10_5: u32 = (u >> 5) & 0x3F
     i4_1: u32 = (u >> 1) & 0xF
     return (i12 << 31) | (i10_5 << 25) | ((rs2 as u32) << 20) | ((rs1 as u32) << 15)
-         | ((funct3 as u32) << 12) | (i4_1 << 8) | (i11 << 7) | (0x63 as u32)
+        | ((funct3 as u32) << 12) | (i4_1 << 8) | (i11 << 7) | (0x63 as u32)
 }
 
 enc_j: (rd: i64, imm: i64) -> u32 {
@@ -505,7 +507,7 @@ enc_j: (rd: i64, imm: i64) -> u32 {
     i11: u32 = (u >> 11) & 1
     i19_12: u32 = (u >> 12) & 0xFF
     return (i20 << 31) | (i10_1 << 21) | (i11 << 20) | (i19_12 << 12)
-         | ((rd as u32) << 7) | (0x6F as u32)
+        | ((rd as u32) << 7) | (0x6F as u32)
 }
 
 enc_s: (rs1: i64, rs2: i64, imm: i64, funct3: i64) -> u32 {
@@ -513,7 +515,7 @@ enc_s: (rs1: i64, rs2: i64, imm: i64, funct3: i64) -> u32 {
     i11_5: u32 = (u >> 5) & 0x7F
     i4_0: u32 = u & 0x1F
     return (i11_5 << 25) | ((rs2 as u32) << 20) | ((rs1 as u32) << 15)
-         | ((funct3 as u32) << 12) | (i4_0 << 7) | (0x23 as u32)
+        | ((funct3 as u32) << 12) | (i4_0 << 7) | (0x23 as u32)
 }
 
 emit_load_operand: (rd: u8[], operand: u8[], funct3: i64) {
@@ -579,6 +581,7 @@ emit_data_word: (w: u32) {
 ; PC-relative split for auipc+addi / auipc+jalr pairs.
 pcrel_hi: i64 = 0
 pcrel_lo: i64 = 0
+
 split_pcrel: (delta: i64) {
     lo: i64 = delta & 0xFFF
     if lo >= 2048 {
@@ -615,13 +618,13 @@ data_string: (pass: i64, line: u8[], zt: i64) -> i64 {
             }
             e: u8 = line[i]
             c = match e {
-                'n'  -> '\n' as u8
-                't'  -> '\t' as u8
-                'r'  -> '\r' as u8
-                '0'  -> 0 as u8
+                'n' -> '\n' as u8
+                't' -> '\t' as u8
+                'r' -> '\r' as u8
+                '0' -> 0 as u8
                 '\\' -> '\\' as u8
-                '"'  -> '"' as u8
-                _    -> e
+                '"' -> '"' as u8
+                _ -> e
             }
         }
         if pass == 2 {
@@ -803,396 +806,396 @@ encode_instr: (pass: i64, base: i64, pc: i64) -> i64 {
     opcode: Opcode = decode_opcode(m)
 
     match opcode {
-    Opcode.Ecall -> {
-        if pass == 2 {
-            emit_word(0x73 as u32)
-        }
-        return 4
-    }
-    Opcode.Ret -> {
-        if pass == 2 {
-            emit_word(enc_i(0, 1, 0, 0, 0x67))
-        }
-        return 4
-    }
-    Opcode.Li -> {
-        imm: i64 = parse_imm(o1)
-        if pass == 2 {
-            emit_li(reg_num(o0), imm)
-        }
-        return li_size(imm)
-    }
-    Opcode.Mv -> {
-        if pass == 2 {
-            emit_word(enc_i(reg_num(o0), reg_num(o1), 0, 0, 0x13))
-        }
-        return 4
-    }
-    Opcode.Addi -> {
-        if pass == 2 {
-            emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 0, 0x13))
-        }
-        return 4
-    }
-    Opcode.Addiw -> {
-        if pass == 2 {
-            emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 0, 0x1B))
-        }
-        return 4
-    }
-    Opcode.Add -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 0, 0))
-        }
-        return 4
-    }
-    Opcode.Sub -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 0, 0x20))
-        }
-        return 4
-    }
-    Opcode.And -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 7, 0))
-        }
-        return 4
-    }
-    Opcode.Or -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 6, 0))
-        }
-        return 4
-    }
-    Opcode.Xor -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 4, 0))
-        }
-        return 4
-    }
-    ; --- M-extension ---
-    Opcode.Mul -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 0, 1))
-        }
-        return 4
-    }
-    Opcode.Div -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 4, 1))
-        }
-        return 4
-    }
-    Opcode.Divu -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 5, 1))
-        }
-        return 4
-    }
-    Opcode.Rem -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 6, 1))
-        }
-        return 4
-    }
-    Opcode.Remu -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 7, 1))
-        }
-        return 4
-    }
-    Opcode.J -> {
-        if pass == 2 {
-            target: i64 = find_label(o0)
-            emit_word(enc_j(0, target - pc))
-        }
-        return 4
-    }
-    Opcode.Beq -> {
-        if pass == 2 {
-            target: i64 = find_label(o2)
-            emit_word(enc_b(reg_num(o0), reg_num(o1), target - pc, 0))
-        }
-        return 4
-    }
-    Opcode.Bne -> {
-        if pass == 2 {
-            target: i64 = find_label(o2)
-            emit_word(enc_b(reg_num(o0), reg_num(o1), target - pc, 1))
-        }
-        return 4
-    }
-    Opcode.Blt -> {
-        if pass == 2 {
-            target: i64 = find_label(o2)
-            emit_word(enc_b(reg_num(o0), reg_num(o1), target - pc, 4))
-        }
-        return 4
-    }
-    Opcode.Bge -> {
-        if pass == 2 {
-            target: i64 = find_label(o2)
-            emit_word(enc_b(reg_num(o0), reg_num(o1), target - pc, 5))
-        }
-        return 4
-    }
-    Opcode.Bltu -> {
-        if pass == 2 {
-            target: i64 = find_label(o2)
-            emit_word(enc_b(reg_num(o0), reg_num(o1), target - pc, 6))
-        }
-        return 4
-    }
-    Opcode.Bgeu -> {
-        if pass == 2 {
-            target: i64 = find_label(o2)
-            emit_word(enc_b(reg_num(o0), reg_num(o1), target - pc, 7))
-        }
-        return 4
-    }
-
-    ; --- Jumps and PC-relative address materialization ---
-    Opcode.Jal -> {
-        if pass == 2 {
-            if obj_mode == 1 {
-                if label_defined(o1) == 0 {
-                    add_reloc(o1, pc, RelocKind.Jal)
-                    emit_word(enc_j(reg_num(o0), 0))
-                    return 4
-                }
+        Opcode.Ecall -> {
+            if pass == 2 {
+                emit_word(0x73 as u32)
             }
-            target: i64 = find_label(o1)
-            emit_word(enc_j(reg_num(o0), target - pc))
+            return 4
         }
-        return 4
-    }
-    Opcode.Jalr -> {
-        if pass == 2 {
-            emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 0, 0x67))
+        Opcode.Ret -> {
+            if pass == 2 {
+                emit_word(enc_i(0, 1, 0, 0, 0x67))
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Call -> {
-        if pass == 2 {
-            if obj_mode == 1 {
-                if label_defined(o0) == 0 {
-                    add_reloc(o0, pc, RelocKind.CallPlt)
-                    emit_word(enc_u(1, 0, 0x17))
-                    emit_word(enc_i(1, 1, 0, 0, 0x67))
+        Opcode.Li -> {
+            imm: i64 = parse_imm(o1)
+            if pass == 2 {
+                emit_li(reg_num(o0), imm)
+            }
+            return li_size(imm)
+        }
+        Opcode.Mv -> {
+            if pass == 2 {
+                emit_word(enc_i(reg_num(o0), reg_num(o1), 0, 0, 0x13))
+            }
+            return 4
+        }
+        Opcode.Addi -> {
+            if pass == 2 {
+                emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 0, 0x13))
+            }
+            return 4
+        }
+        Opcode.Addiw -> {
+            if pass == 2 {
+                emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 0, 0x1B))
+            }
+            return 4
+        }
+        Opcode.Add -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 0, 0))
+            }
+            return 4
+        }
+        Opcode.Sub -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 0, 0x20))
+            }
+            return 4
+        }
+        Opcode.And -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 7, 0))
+            }
+            return 4
+        }
+        Opcode.Or -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 6, 0))
+            }
+            return 4
+        }
+        Opcode.Xor -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 4, 0))
+            }
+            return 4
+        }
+        ; --- M-extension ---
+        Opcode.Mul -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 0, 1))
+            }
+            return 4
+        }
+        Opcode.Div -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 4, 1))
+            }
+            return 4
+        }
+        Opcode.Divu -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 5, 1))
+            }
+            return 4
+        }
+        Opcode.Rem -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 6, 1))
+            }
+            return 4
+        }
+        Opcode.Remu -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 7, 1))
+            }
+            return 4
+        }
+        Opcode.J -> {
+            if pass == 2 {
+                target: i64 = find_label(o0)
+                emit_word(enc_j(0, target - pc))
+            }
+            return 4
+        }
+        Opcode.Beq -> {
+            if pass == 2 {
+                target: i64 = find_label(o2)
+                emit_word(enc_b(reg_num(o0), reg_num(o1), target - pc, 0))
+            }
+            return 4
+        }
+        Opcode.Bne -> {
+            if pass == 2 {
+                target: i64 = find_label(o2)
+                emit_word(enc_b(reg_num(o0), reg_num(o1), target - pc, 1))
+            }
+            return 4
+        }
+        Opcode.Blt -> {
+            if pass == 2 {
+                target: i64 = find_label(o2)
+                emit_word(enc_b(reg_num(o0), reg_num(o1), target - pc, 4))
+            }
+            return 4
+        }
+        Opcode.Bge -> {
+            if pass == 2 {
+                target: i64 = find_label(o2)
+                emit_word(enc_b(reg_num(o0), reg_num(o1), target - pc, 5))
+            }
+            return 4
+        }
+        Opcode.Bltu -> {
+            if pass == 2 {
+                target: i64 = find_label(o2)
+                emit_word(enc_b(reg_num(o0), reg_num(o1), target - pc, 6))
+            }
+            return 4
+        }
+        Opcode.Bgeu -> {
+            if pass == 2 {
+                target: i64 = find_label(o2)
+                emit_word(enc_b(reg_num(o0), reg_num(o1), target - pc, 7))
+            }
+            return 4
+        }
+
+        ; --- Jumps and PC-relative address materialization ---
+        Opcode.Jal -> {
+            if pass == 2 {
+                if obj_mode == 1 {
+                    if label_defined(o1) == 0 {
+                        add_reloc(o1, pc, RelocKind.Jal)
+                        emit_word(enc_j(reg_num(o0), 0))
+                        return 4
+                    }
+                }
+                target: i64 = find_label(o1)
+                emit_word(enc_j(reg_num(o0), target - pc))
+            }
+            return 4
+        }
+        Opcode.Jalr -> {
+            if pass == 2 {
+                emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 0, 0x67))
+            }
+            return 4
+        }
+        Opcode.Call -> {
+            if pass == 2 {
+                if obj_mode == 1 {
+                    if label_defined(o0) == 0 {
+                        add_reloc(o0, pc, RelocKind.CallPlt)
+                        emit_word(enc_u(1, 0, 0x17))
+                        emit_word(enc_i(1, 1, 0, 0, 0x67))
+                        return 8
+                    }
+                }
+                target: i64 = find_label(o0)
+                split_pcrel(target - pc)
+                emit_word(enc_u(1, pcrel_hi, 0x17))
+                emit_word(enc_i(1, 1, pcrel_lo, 0, 0x67))
+            }
+            return 8
+        }
+        ; Object-mode la always relocates because section merging shifts distances.
+        Opcode.La -> {
+            if pass == 2 {
+                rd: i64 = reg_num(o0)
+                if obj_mode == 1 {
+                    add_reloc(o1, pc, RelocKind.PcrelHi20)
+                    hi: i64 = 0
+                    lo: i64 = 0
+                    if label_defined(o1) == 1 {
+                        split_pcrel(find_label(o1) - pc)
+                        hi = pcrel_hi
+                        lo = pcrel_lo
+                    }
+                    emit_word(enc_u(rd, hi, 0x17))
+                    emit_word(enc_i(rd, rd, lo, 0, 0x13))
                     return 8
                 }
+                target: i64 = find_label(o1)
+                split_pcrel(target - pc)
+                emit_word(enc_u(rd, pcrel_hi, 0x17))
+                emit_word(enc_i(rd, rd, pcrel_lo, 0, 0x13))
             }
-            target: i64 = find_label(o0)
-            split_pcrel(target - pc)
-            emit_word(enc_u(1, pcrel_hi, 0x17))
-            emit_word(enc_i(1, 1, pcrel_lo, 0, 0x67))
+            return 8
         }
-        return 8
-    }
-    ; Object-mode la always relocates because section merging shifts distances.
-    Opcode.La -> {
-        if pass == 2 {
-            rd: i64 = reg_num(o0)
-            if obj_mode == 1 {
-                add_reloc(o1, pc, RelocKind.PcrelHi20)
-                hi: i64 = 0
-                lo: i64 = 0
-                if label_defined(o1) == 1 {
-                    split_pcrel(find_label(o1) - pc)
-                    hi = pcrel_hi
-                    lo = pcrel_lo
-                }
-                emit_word(enc_u(rd, hi, 0x17))
-                emit_word(enc_i(rd, rd, lo, 0, 0x13))
-                return 8
+
+        ; --- Register-register (R-type) ---
+        Opcode.Sll -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 1, 0))
             }
-            target: i64 = find_label(o1)
-            split_pcrel(target - pc)
-            emit_word(enc_u(rd, pcrel_hi, 0x17))
-            emit_word(enc_i(rd, rd, pcrel_lo, 0, 0x13))
+            return 4
         }
-        return 8
-    }
+        Opcode.Srl -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 5, 0))
+            }
+            return 4
+        }
+        Opcode.Sra -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 5, 0x20))
+            }
+            return 4
+        }
+        Opcode.Slt -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 2, 0))
+            }
+            return 4
+        }
+        Opcode.Sltu -> {
+            if pass == 2 {
+                emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 3, 0))
+            }
+            return 4
+        }
 
-    ; --- Register-register (R-type) ---
-    Opcode.Sll -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 1, 0))
+        ; --- Register-immediate (I-type, opcode 0x13) ---
+        Opcode.Andi -> {
+            if pass == 2 {
+                emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 7, 0x13))
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Srl -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 5, 0))
+        Opcode.Ori -> {
+            if pass == 2 {
+                emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 6, 0x13))
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Sra -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 5, 0x20))
+        Opcode.Xori -> {
+            if pass == 2 {
+                emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 4, 0x13))
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Slt -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 2, 0))
+        Opcode.Slti -> {
+            if pass == 2 {
+                emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 2, 0x13))
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Sltu -> {
-        if pass == 2 {
-            emit_word(enc_r(reg_num(o0), reg_num(o1), reg_num(o2), 3, 0))
+        Opcode.Sltiu -> {
+            if pass == 2 {
+                emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 3, 0x13))
+            }
+            return 4
         }
-        return 4
-    }
 
-    ; --- Register-immediate (I-type, opcode 0x13) ---
-    Opcode.Andi -> {
-        if pass == 2 {
-            emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 7, 0x13))
+        ; --- Shift-immediate (shamt in the low bits; srai sets funct7=0x20) ---
+        Opcode.Slli -> {
+            if pass == 2 {
+                emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 1, 0x13))
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Ori -> {
-        if pass == 2 {
-            emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 6, 0x13))
+        Opcode.Srli -> {
+            if pass == 2 {
+                emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 5, 0x13))
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Xori -> {
-        if pass == 2 {
-            emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 4, 0x13))
+        Opcode.Srai -> {
+            if pass == 2 {
+                emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2) | 0x400, 5, 0x13))
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Slti -> {
-        if pass == 2 {
-            emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 2, 0x13))
-        }
-        return 4
-    }
-    Opcode.Sltiu -> {
-        if pass == 2 {
-            emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 3, 0x13))
-        }
-        return 4
-    }
 
-    ; --- Shift-immediate (shamt in the low bits; srai sets funct7=0x20) ---
-    Opcode.Slli -> {
-        if pass == 2 {
-            emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 1, 0x13))
+        ; --- Loads (rd, offset(rs1); opcode 0x03) ---
+        Opcode.Ld -> {
+            if pass == 2 {
+                emit_load_operand(o0, o1, 3)
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Srli -> {
-        if pass == 2 {
-            emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2), 5, 0x13))
+        Opcode.Lw -> {
+            if pass == 2 {
+                emit_load_operand(o0, o1, 2)
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Srai -> {
-        if pass == 2 {
-            emit_word(enc_i(reg_num(o0), reg_num(o1), parse_imm(o2) | 0x400, 5, 0x13))
+        Opcode.Lwu -> {
+            if pass == 2 {
+                emit_load_operand(o0, o1, 6)
+            }
+            return 4
         }
-        return 4
-    }
+        Opcode.Lh -> {
+            if pass == 2 {
+                emit_load_operand(o0, o1, 1)
+            }
+            return 4
+        }
+        Opcode.Lhu -> {
+            if pass == 2 {
+                emit_load_operand(o0, o1, 5)
+            }
+            return 4
+        }
+        Opcode.Lb -> {
+            if pass == 2 {
+                emit_load_operand(o0, o1, 0)
+            }
+            return 4
+        }
+        Opcode.Lbu -> {
+            if pass == 2 {
+                emit_load_operand(o0, o1, 4)
+            }
+            return 4
+        }
 
-    ; --- Loads (rd, offset(rs1); opcode 0x03) ---
-    Opcode.Ld -> {
-        if pass == 2 {
-            emit_load_operand(o0, o1, 3)
+        ; --- Stores (rs2, offset(rs1); opcode 0x23) ---
+        Opcode.Sd -> {
+            if pass == 2 {
+                emit_store_operand(o0, o1, 3)
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Lw -> {
-        if pass == 2 {
-            emit_load_operand(o0, o1, 2)
+        Opcode.Sw -> {
+            if pass == 2 {
+                emit_store_operand(o0, o1, 2)
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Lwu -> {
-        if pass == 2 {
-            emit_load_operand(o0, o1, 6)
+        Opcode.Sh -> {
+            if pass == 2 {
+                emit_store_operand(o0, o1, 1)
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Lh -> {
-        if pass == 2 {
-            emit_load_operand(o0, o1, 1)
+        Opcode.Sb -> {
+            if pass == 2 {
+                emit_store_operand(o0, o1, 0)
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Lhu -> {
-        if pass == 2 {
-            emit_load_operand(o0, o1, 5)
-        }
-        return 4
-    }
-    Opcode.Lb -> {
-        if pass == 2 {
-            emit_load_operand(o0, o1, 0)
-        }
-        return 4
-    }
-    Opcode.Lbu -> {
-        if pass == 2 {
-            emit_load_operand(o0, o1, 4)
-        }
-        return 4
-    }
 
-    ; --- Stores (rs2, offset(rs1); opcode 0x23) ---
-    Opcode.Sd -> {
-        if pass == 2 {
-            emit_store_operand(o0, o1, 3)
+        ; --- Upper-immediate (rd, imm20) ---
+        Opcode.Lui -> {
+            if pass == 2 {
+                emit_word(enc_u(reg_num(o0), parse_imm(o1), 0x37))
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Sw -> {
-        if pass == 2 {
-            emit_store_operand(o0, o1, 2)
+        Opcode.Auipc -> {
+            if pass == 2 {
+                emit_word(enc_u(reg_num(o0), parse_imm(o1), 0x17))
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Sh -> {
-        if pass == 2 {
-            emit_store_operand(o0, o1, 1)
-        }
-        return 4
-    }
-    Opcode.Sb -> {
-        if pass == 2 {
-            emit_store_operand(o0, o1, 0)
-        }
-        return 4
-    }
 
-    ; --- Upper-immediate (rd, imm20) ---
-    Opcode.Lui -> {
-        if pass == 2 {
-            emit_word(enc_u(reg_num(o0), parse_imm(o1), 0x37))
+        Opcode.Nop -> {
+            if pass == 2 {
+                emit_word(enc_i(0, 0, 0, 0, 0x13))
+            }
+            return 4
         }
-        return 4
-    }
-    Opcode.Auipc -> {
-        if pass == 2 {
-            emit_word(enc_u(reg_num(o0), parse_imm(o1), 0x17))
-        }
-        return 4
-    }
 
-    Opcode.Nop -> {
-        if pass == 2 {
-            emit_word(enc_i(0, 0, 0, 0, 0x13))
+        Opcode.Unknown -> {
+            fail("unknown instruction".ptr)
+            return 0
         }
-        return 4
-    }
-
-    Opcode.Unknown -> {
-        fail("unknown instruction".ptr)
-        return 0
-    }
     }
     return 0
 }
@@ -1283,8 +1286,8 @@ main: () -> i32 {
     tokbuf = new(Token, 6)
     glbl_names = new(u8, 512)
     relocs = new(Reloc, 256)
-    if src == null or code == null or data == null or out == null or
-        labels == null or tokbuf == null or glbl_names == null or relocs == null {
+    if src == null || code == null || data == null || out == null ||
+            labels == null || tokbuf == null || glbl_names == null || relocs == null {
         console.writeln("as: out of memory".ptr)
         return 1
     }
@@ -1364,26 +1367,26 @@ main: () -> i32 {
     out[4] = 2 as u8    ; ELFCLASS64
     out[5] = 1 as u8    ; ELFDATA2LSB (little-endian)
     out[6] = 1 as u8    ; EV_CURRENT
-    wr_le(16, 2, 2)              ; e_type = ET_EXEC
-    wr_le(18, 243, 2)            ; e_machine = EM_RISCV
-    wr_le(20, 1, 4)              ; e_version = EV_CURRENT
-    wr_le(24, base, 8)           ; e_entry (text starts at the payload base)
-    wr_le(32, 64, 8)            ; e_phoff (program header follows the ELF header)
+    wr_le(16, 2, 2)     ; e_type = ET_EXEC
+    wr_le(18, 243, 2)   ; e_machine = EM_RISCV
+    wr_le(20, 1, 4)     ; e_version = EV_CURRENT
+    wr_le(24, base, 8)  ; e_entry (text starts at the payload base)
+    wr_le(32, 64, 8)    ; e_phoff (program header follows the ELF header)
     ; e_shoff (40) stays 0: no section headers.
-    wr_le(48, 5, 4)             ; e_flags (RVC | double-float ABI; informational)
-    wr_le(52, 64, 2)            ; e_ehsize
-    wr_le(54, 56, 2)            ; e_phentsize
-    wr_le(56, 1, 2)            ; e_phnum (one PT_LOAD)
+    wr_le(48, 5, 4)   ; e_flags (RVC | double-float ABI; informational)
+    wr_le(52, 64, 2)  ; e_ehsize
+    wr_le(54, 56, 2)  ; e_phentsize
+    wr_le(56, 1, 2)   ; e_phnum (one PT_LOAD)
     ; e_shentsize/e_shnum/e_shstrndx (58/60/62) stay 0.
 
-    wr_le(64, 1, 4)            ; p_type = PT_LOAD
-    wr_le(68, 7, 4)            ; p_flags = R|W|X
-    wr_le(72, HDR as u64, 8)   ; p_offset (payload at the page boundary)
-    wr_le(80, base, 8)         ; p_vaddr
-    wr_le(88, base, 8)         ; p_paddr
-    wr_le(96, code_len, 8)     ; p_filesz
-    wr_le(104, code_len, 8)    ; p_memsz (no separate BSS; .zero is in the payload)
-    wr_le(112, 4096, 8)        ; p_align
+    wr_le(64, 1, 4)           ; p_type = PT_LOAD
+    wr_le(68, 7, 4)           ; p_flags = R|W|X
+    wr_le(72, HDR as u64, 8)  ; p_offset (payload at the page boundary)
+    wr_le(80, base, 8)        ; p_vaddr
+    wr_le(88, base, 8)        ; p_paddr
+    wr_le(96, code_len, 8)    ; p_filesz
+    wr_le(104, code_len, 8)   ; p_memsz (no separate BSS; .zero is in the payload)
+    wr_le(112, 4096, 8)       ; p_align
 
     for i in 0..code_len {
         d: u8* = out + (HDR as u64) + i

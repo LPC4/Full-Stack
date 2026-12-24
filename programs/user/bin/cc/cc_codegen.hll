@@ -4,18 +4,18 @@ cc_state := import("./cc.hll")
 
 gen_binop: (op: TokenKind) {
     match op {
-        TokPlus  -> { cc_state.emit_str("  add a0, t0, a0\n  addiw a0, a0, 0\n".ptr) }
+        TokPlus -> { cc_state.emit_str("  add a0, t0, a0\n  addiw a0, a0, 0\n".ptr) }
         TokMinus -> { cc_state.emit_str("  sub a0, t0, a0\n  addiw a0, a0, 0\n".ptr) }
-        TokStar  -> { cc_state.emit_str("  mul a0, t0, a0\n  addiw a0, a0, 0\n".ptr) }
+        TokStar -> { cc_state.emit_str("  mul a0, t0, a0\n  addiw a0, a0, 0\n".ptr) }
         TokSlash -> { cc_state.emit_str("  div a0, t0, a0\n  addiw a0, a0, 0\n".ptr) }
-        TokPct   -> { cc_state.emit_str("  rem a0, t0, a0\n  addiw a0, a0, 0\n".ptr) }
-        TokLt    -> { cc_state.emit_str("  slt a0, t0, a0\n".ptr) }
-        TokLe    -> { cc_state.emit_str("  slt a0, a0, t0\n  xori a0, a0, 1\n".ptr) }
-        TokGt    -> { cc_state.emit_str("  slt a0, a0, t0\n".ptr) }
-        TokGe    -> { cc_state.emit_str("  slt a0, t0, a0\n  xori a0, a0, 1\n".ptr) }
-        TokEq    -> { cc_state.emit_str("  sub a0, t0, a0\n  sltiu a0, a0, 1\n".ptr) }
-        TokNe    -> { cc_state.emit_str("  sub a0, t0, a0\n  sltu a0, zero, a0\n".ptr) }
-        _        -> {}
+        TokPct -> { cc_state.emit_str("  rem a0, t0, a0\n  addiw a0, a0, 0\n".ptr) }
+        TokLt -> { cc_state.emit_str("  slt a0, t0, a0\n".ptr) }
+        TokLe -> { cc_state.emit_str("  slt a0, a0, t0\n  xori a0, a0, 1\n".ptr) }
+        TokGt -> { cc_state.emit_str("  slt a0, a0, t0\n".ptr) }
+        TokGe -> { cc_state.emit_str("  slt a0, t0, a0\n  xori a0, a0, 1\n".ptr) }
+        TokEq -> { cc_state.emit_str("  sub a0, t0, a0\n  sltiu a0, a0, 1\n".ptr) }
+        TokNe -> { cc_state.emit_str("  sub a0, t0, a0\n  sltu a0, zero, a0\n".ptr) }
+        _ -> {}
     }
 }
 

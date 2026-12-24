@@ -41,11 +41,11 @@ pub mod hll_compiler;
 pub mod imports;
 pub mod ir;
 pub(crate) mod lambda;
-pub(crate) mod lexer;
+pub mod lexer;
 pub(crate) mod monomorphize;
 pub(crate) mod parser;
 pub mod stdlib;
-pub(crate) mod token;
+pub mod token;
 
 /// Whether the compiled output targets a hosted OS process, a bare-metal program, or a kernel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

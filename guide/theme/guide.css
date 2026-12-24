@@ -45,6 +45,7 @@
   --tk-cmt: var(--fs-syntax-comment);
   --tk-lbl: var(--fs-syntax-label);
   --tk-reg: var(--fs-syntax-register);
+  --tk-csr: var(--fs-syntax-csr);
   --tk-brk: var(--fs-syntax-bracket);
   --tk-dir: var(--fs-syntax-directive);
   --tk-id: var(--fs-syntax-identifier);
@@ -87,6 +88,7 @@
   --tk-cmt: #5c6773;
   --tk-lbl: #9a6700;
   --tk-reg: #0969da;
+  --tk-csr: #a40e4c;
   --tk-brk: #7d4e00;
   --tk-dir: #bc4c00;
   --tk-id: #116329;
@@ -397,6 +399,7 @@ pre.code.wrapped .ln {
 .tk-cmt { color: var(--tk-cmt); }
 .tk-lbl { color: var(--tk-lbl); }
 .tk-reg { color: var(--tk-reg); }
+.tk-csr { color: var(--tk-csr); }
 .tk-brk { color: var(--tk-brk); }
 .tk-dir { color: var(--tk-dir); }
 .tk-id  { color: var(--tk-id); }

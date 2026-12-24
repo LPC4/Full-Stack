@@ -1,24 +1,24 @@
 ; Physical page allocation over a bounded bump region and reusable free list.
 
 config := import("kernel/core/kernel_config.hll")
-klog := import("klog")
+klog   := import("klog")
 system := import("kernel/arch/riscv64/system.hll")
 
 ; --- State ---
 
 struct PhysicalPageAllocator {
-    bump: u64,
-    end: u64,
-    free_head: u64,
+    bump: u64
+    end: u64
+    free_head: u64
 }
 
-const PAGE_SIZE = 4096
+const PAGE_SIZE  = 4096
 const FREE_MAGIC = 0xCAFE
 
 allocator: PhysicalPageAllocator = {
-    .bump = 0,
-    .end = 0,
-    .free_head = 0,
+    .bump      = 0
+    .end       = 0
+    .free_head = 0
 }
 
 ; --- Public API ---

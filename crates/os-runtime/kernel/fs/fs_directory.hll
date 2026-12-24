@@ -109,7 +109,7 @@ export fs_directory_unlink: (state: types.FileSystemState*, path: u8[]) -> Resul
 export fs_directory_rmdir: (state: types.FileSystemState*, path: u8[]) -> Result<i64, types.FsError> {
     inode: i64 = fs_directory_resolve(state, path)?
     if inode <= 0 || image.inode_type(state, inode as u64) != types.FS_TYPE_DIR ||
-       image.inode_size(state, inode as u64) != 0 {
+            image.inode_size(state, inode as u64) != 0 {
         return Err(FsError.InvalidPath)
     }
     split: types.PathSplit = split_path(state, path)?
@@ -215,8 +215,8 @@ remove_entry: (state: types.FileSystemState*, directory: u64, name: u8[]) -> Res
 
 split_path: (state: types.FileSystemState*, path: u8[]) -> Result<types.PathSplit, types.FsError> {
     result: types.PathSplit = {
-        .parent = -1 as i64,
-        .name = "",
+        .parent = -1 as i64
+        .name   = ""
     }
     if path.len < 2 || path[0] != types.FS_SLASH {
         return Err(FsError.InvalidPath)

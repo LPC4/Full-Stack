@@ -7,4 +7,3 @@ main: () -> i32 {
     e: i32 = -d
     return e
 }
-

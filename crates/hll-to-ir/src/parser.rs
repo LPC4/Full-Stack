@@ -443,11 +443,7 @@ impl<'a> Parser<'a> {
                 init: None,
             });
 
-            let newline_separated = matches!(self.peek(), Some(Token::StatementTerminator));
-            self.consume_terminators();
-            if self.match_comma() {
-                self.consume_terminators();
-            } else if !newline_separated && !self.check_rbrace() {
+            if !self.match_entry_separator() {
                 return Err(self.error("expected `,` or newline between struct fields"));
             }
         }
@@ -491,11 +487,7 @@ impl<'a> Parser<'a> {
                 payload,
             });
 
-            let newline_separated = matches!(self.peek(), Some(Token::StatementTerminator));
-            self.consume_terminators();
-            if self.match_comma() {
-                self.consume_terminators();
-            } else if !newline_separated && !self.check_rbrace() {
+            if !self.match_entry_separator() {
                 return Err(self.error("expected `,` or newline between enum variants"));
             }
         }
@@ -1765,18 +1757,12 @@ impl<'a> Parser<'a> {
 
                 fields.push(FieldDecl { name, ty, init });
 
-                self.consume_terminators();
-                if self.match_comma() {
-                    self.consume_terminators();
-                    if self.check_rbrace() {
-                        break;
-                    }
-                    continue;
+                if !self.match_entry_separator() {
+                    return Err(self.error("expected `,` or newline between struct type fields"));
                 }
                 if self.check_rbrace() {
                     break;
                 }
-                return Err(self.error("expected `,` between struct type fields"));
             }
         }
 
@@ -2011,6 +1997,22 @@ impl<'a> Parser<'a> {
 
     fn consume_terminators(&mut self) {
         while self.match_statement_terminator() {}
+    }
+
+    // Entries of a braced list are separated by a comma, a newline or both. The closing
+    // brace also ends an entry and is left in place.
+    fn match_entry_separator(&mut self) -> bool {
+        self.consume_terminators();
+        // Looks back because an expression already skips newlines to find an operator.
+        let newline_separated = self
+            .pos
+            .checked_sub(1)
+            .is_some_and(|previous| self.tokens[previous] == Token::StatementTerminator);
+        if self.match_comma() {
+            self.consume_terminators();
+            return true;
+        }
+        newline_separated || self.check_rbrace()
     }
 
     fn process_string_escapes(&self, input: &str) -> String {
@@ -2875,13 +2877,8 @@ impl<'a> Parser<'a> {
                 expr,
             });
 
-            self.consume_terminators();
-            if self.match_comma() {
-                self.consume_terminators();
-                continue;
-            }
-            if !self.check_rbrace() {
-                return Err(self.error("expected `,` between struct literal fields"));
+            if !self.match_entry_separator() {
+                return Err(self.error("expected `,` or newline between struct literal fields"));
             }
         }
         self.expect_rbrace()?;
@@ -4266,6 +4263,55 @@ type Callback<T: Second> = (T*) -> i32
         };
         assert_eq!(fields.len(), 1);
         assert!(rest);
+    }
+
+    #[test]
+    fn struct_literal_fields_separate_by_comma_or_newline() {
+        for source in [
+            "p = { .a = x, .b = q as u8*, .c = f(1), .. }",
+            "p = {\n.a = x\n.b = q as u8*\n.c = f(1)\n..\n}",
+            "p = {\n.a = x,\n.b = q as u8*, ; note\n\n.c = f(1),\n..\n}",
+        ] {
+            let mut parser = Parser::new(tokens_of(source));
+            let Statement::Expression(Expression::Assignment { rvalue, .. }) =
+                parser.parse_statement().unwrap()
+            else {
+                panic!("expected assignment");
+            };
+            let Expression::Primary(PrimaryExpr::StructLiteral { fields, rest }) = *rvalue else {
+                panic!("expected struct literal");
+            };
+            let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
+            assert_eq!(names, ["a", "b", "c"], "{source}");
+            assert!(rest, "{source}");
+        }
+    }
+
+    #[test]
+    fn struct_type_fields_separate_by_comma_or_newline() {
+        for fields in [
+            "a: i32, b: i32",
+            "\na: i32\nb: i32\n",
+            "\na: i32,\nb: i32,\n",
+        ] {
+            let source = format!("f: () -> {{{fields}}} {{\n}}");
+            let program = Parser::new(tokens_of(&source)).parse_program();
+            assert!(program.is_ok(), "{source}: {program:?}");
+        }
+    }
+
+    #[test]
+    fn entries_on_one_line_need_a_comma() {
+        for source in [
+            "p: P = { .a = 1 .b = 2 }",
+            "struct P { a: i32 b: i32 }",
+            "f: () -> { a: i32 b: i32 } {\n}",
+        ] {
+            assert!(
+                Parser::new(tokens_of(source)).parse_program().is_err(),
+                "{source}"
+            );
+        }
     }
 
     #[test]

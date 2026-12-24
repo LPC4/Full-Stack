@@ -2,12 +2,12 @@
 ; B3/S23 rules, double-buffered, with P/R/space keyboard control. See OS spec ch.10.5.
 
 console := import("console")
-sys := import("sys")
+sys     := import("sys")
 
 ; Grid dimensions and the pixel size of each cell. GW*CELL = 320, GH*CELL = 240.
-const GW = 40
-const GH = 30
-const CELL = 8
+const GW    = 40
+const GH    = 30
+const CELL  = 8
 const CELLS = 1200
 
 ; Live-cell colour (opaque green).
@@ -31,10 +31,10 @@ step_req: i64 = 0
 ; --- Framebuffer plumbing (mirrors the cube demo) ---
 
 ; Pixel-buffer byte size; the control registers sit immediately after it.
-const FB_BYTES = 307200
-const FB_FILL = 0
+const FB_BYTES   = 307200
+const FB_FILL    = 0
 const FB_PRESENT = 4
-const FB_DBMODE = 8
+const FB_DBMODE  = 8
 
 ; Enable double buffering so the GUI only ever shows complete frames.
 enable_double_buffer: () {
@@ -215,7 +215,7 @@ main: () -> i32 {
 
     cur = new(u8, CELLS)
     nxt = new(u8, CELLS)
-    if cur == null or nxt == null {
+    if cur == null || nxt == null {
         console.writeln("life: out of memory".ptr)
         return 1
     }

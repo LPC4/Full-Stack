@@ -1,11 +1,11 @@
 ; Console, input, and device syscall handlers.
 
-layout := import("kernel/core/kernel_abi.hll")
-console := import("console")
-files := import("kernel/fs/files.hll")
-keyboard := import("kernel/arch/riscv64/keyboard.hll")
-tasks := import("kernel/sched/tasks.hll")
-uart := import("kernel/arch/riscv64/uart.hll")
+layout      := import("kernel/core/kernel_abi.hll")
+console     := import("console")
+files       := import("kernel/fs/files.hll")
+keyboard    := import("kernel/arch/riscv64/keyboard.hll")
+tasks       := import("kernel/sched/tasks.hll")
+uart        := import("kernel/arch/riscv64/uart.hll")
 user_memory := import("kernel/mm/user_memory.hll")
 
 ; --- Public API ---

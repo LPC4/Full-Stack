@@ -1,4 +1,5 @@
 ; Boot entry point
+
 runtime := import("runtime")
 
 external kmain: ()

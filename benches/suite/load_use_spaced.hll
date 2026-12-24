@@ -1,5 +1,6 @@
 ; Same dependent loads, but independent ALU work fills the load-use gap.
 ; Compare CPI (not raw cycles) against load_use_chain.
+
 console := import("console")
 
 main: () -> i32 {
@@ -17,7 +18,7 @@ main: () -> i32 {
     steps: i64 = 0
     while steps < n {
         idx = next[idx]
-        t0 = t0 + 3            ; independent of the load
+        t0 = t0 + 3  ; independent of the load
         t1 = t1 ^ steps
         t2 = t2 + t0
         steps = steps + 1

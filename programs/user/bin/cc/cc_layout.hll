@@ -1,4 +1,5 @@
 ; Shared cc compiler record layouts.
+
 enum TokenKind {
     TokEof
     TokInt

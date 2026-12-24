@@ -1,5 +1,6 @@
 ; Naive recursive Fibonacci: call/return overhead and deep, highly
 ; predictable branching. Depth scales with input size, capped.
+
 console := import("console")
 
 fib: (k: i64) -> i64 {

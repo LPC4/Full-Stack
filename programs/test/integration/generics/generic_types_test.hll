@@ -1,6 +1,6 @@
 ; Test for generic struct specialization across value and pointer fields
 struct Box<T> {
-    val: T,
+    val: T
     ptr: T*
 }
 
@@ -8,10 +8,10 @@ main: () -> i32 {
     ; Test generic type specialization with i32
     box1: Box<i32>* = new(Box<i32>)
     box1.val = 42
-    
+
     ; Test generic type specialization with i64
     box2: Box<i64>* = new(Box<i64>)
     box2.val = 100
-    
+
     return box1.val + 58
 }

@@ -1,5 +1,6 @@
 ; Sieve of Eratosthenes over a fixed 8192 capacity, repeated {{N}} times.
 ; Checksum is the prime count, stable across repeats.
+
 console := import("console")
 
 main: () -> i32 {

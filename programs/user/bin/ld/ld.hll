@@ -1,16 +1,18 @@
 ; In-VM static linker: `ld <a.o> <b.o> ... <out>`.
+
 console := import("console")
-sys := import("sys")
-cstr := import("cstr")
-link := import("./ld_link.hll")
-text := import("../../lib/text.hll")
+sys     := import("sys")
+cstr    := import("cstr")
+link    := import("./ld_link.hll")
+text    := import("../../lib/text.hll")
 runtime := import("runtime")
 
 const USER_CODE_BASE = 0x40000000
-const HDR = 4096
-const PAD = 32
+const HDR            = 4096
+const PAD            = 32
 
 ; --- Link state ---
+
 export objbuf: u8* = null
 objbuf_len: u64 = 0
 export merged_text: u8* = null
@@ -258,8 +260,8 @@ main: () -> i32 {
     gsym_names = new(u8, 1024)
     gsym_addr = new(i64, 64)
     path_pool = new(u8, 2048)
-    if objbuf == null or merged_text == null or merged_data == null or out == null or
-        gsym_names == null or gsym_addr == null or path_pool == null {
+    if objbuf == null || merged_text == null || merged_data == null || out == null ||
+            gsym_names == null || gsym_addr == null || path_pool == null {
         console.writeln("ld: out of memory".ptr)
         return 1
     }

@@ -6,7 +6,7 @@ main: () -> i32 {
     console.writeln("hello from user mode!".ptr)
     while 1 == 1 {
         asm {
-            li   a7, 2      ; yield
+            li a7, 2  ; yield
             ecall
         }
     }

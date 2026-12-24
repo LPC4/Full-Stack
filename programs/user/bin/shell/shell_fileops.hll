@@ -1,8 +1,9 @@
 ; File-management builtins for shell.hll.
+
 shell_state := import("./shell.hll")
-console := import("console")
-sys := import("sys")
-cstr := import("cstr")
+console     := import("console")
+sys         := import("sys")
+cstr        := import("cstr")
 
 export cmd_touch: (cwd: u8*, arg: u8*) {
     if @arg == 0 {

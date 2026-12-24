@@ -702,38 +702,15 @@ fn parse_branch_zero(kind: BranchKind, operands: &str) -> Option<AsmToken> {
 
 // Map a CSR name or numeric literal to its 12-bit address.
 fn parse_csr_name(name: &str, constants: &HashMap<String, i64>) -> Option<u16> {
-    match name.trim() {
-        // Machine-mode CSRs
-        "mstatus" => Some(0x300),
-        "misa" => Some(0x301),
-        "medeleg" => Some(0x302),
-        "mideleg" => Some(0x303),
-        "mie" => Some(0x304),
-        "mtvec" => Some(0x305),
-        "mscratch" => Some(0x340),
-        "mepc" => Some(0x341),
-        "mcause" => Some(0x342),
-        "mtval" => Some(0x343),
-        "mip" => Some(0x344),
-        "pmpcfg0" => Some(0x3A0),
-        "pmpaddr0" => Some(0x3B0),
-        // Supervisor-mode CSRs
-        "sstatus" => Some(0x100),
-        "sie" => Some(0x104),
-        "stvec" => Some(0x105),
-        "sscratch" => Some(0x140),
-        "sepc" => Some(0x141),
-        "scause" => Some(0x142),
-        "stval" => Some(0x143),
-        "sip" => Some(0x144),
-        "satp" => Some(0x180),
+    let name = name.trim();
+    riscv_model::csr_address(name).or_else(|| match name {
         // Hex / decimal fallback
         s if s.starts_with("0x") || s.starts_with("0X") => u16::from_str_radix(&s[2..], 16).ok(),
         s => constants
             .get(s)
             .and_then(|value| (*value).try_into().ok())
             .or_else(|| s.parse::<u16>().ok()),
-    }
+    })
 }
 
 // Parse `rd, csr` for `csrr` (pseudo: csrrs rd, csr, x0).

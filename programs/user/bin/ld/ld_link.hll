@@ -1,16 +1,18 @@
 ; Relocation patching and executable emission for ld.hll.
+
 ld_state := import("./ld.hll")
-sys := import("sys")
-cstr := import("cstr")
+sys      := import("sys")
+cstr     := import("cstr")
 
 const USER_CODE_BASE = 0x40000000
-const HDR = 4096
-const PAD = 32
+const HDR            = 4096
+const PAD            = 32
 
 ; --- Relocations ---
 
 psplit_hi: i64 = 0
 psplit_lo: i64 = 0
+
 pcrel_split: (delta: i64) {
     lo: i64 = delta & 0xFFF
     if lo >= 2048 {
@@ -133,7 +135,7 @@ export emit_exec: (out_path: u8*) {
     ld_state.out[4] = 2 as u8
     ld_state.out[5] = 1 as u8
     ld_state.out[6] = 1 as u8
-    ld_state.wr_le(16, 2, 2)              ; e_type = ET_EXEC
+    ld_state.wr_le(16, 2, 2)             ; e_type = ET_EXEC
     ld_state.wr_le(18, 243, 2)           ; e_machine = EM_RISCV
     ld_state.wr_le(20, 1, 4)             ; e_version
     ld_state.wr_le(24, entry as u64, 8)  ; e_entry

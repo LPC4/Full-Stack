@@ -1,24 +1,24 @@
 ; Round-robin scheduling and process queue ownership.
 
-layout  := import("kernel/core/kernel_abi.hll")
-mem     := import("mem")
+layout        := import("kernel/core/kernel_abi.hll")
+mem           := import("mem")
 address_space := import("kernel/mm/address_space.hll")
-klog    := import("klog")
+klog          := import("klog")
 
 ; --- State ---
 
 struct SchedulerState {
-    current: layout.Pcb*,
-    ready: layout.Pcb*,
-    zombies: layout.Pcb*,
-    input_waiter: layout.Pcb*,
+    current: layout.Pcb*
+    ready: layout.Pcb*
+    zombies: layout.Pcb*
+    input_waiter: layout.Pcb*
 }
 
 scheduler_state: SchedulerState = {
-    .current = null,
-    .ready = null,
-    .zombies = null,
-    .input_waiter = null,
+    .current      = null
+    .ready        = null
+    .zombies      = null
+    .input_waiter = null
 }
 
 ; --- Public API ---
@@ -110,7 +110,6 @@ export scheduler_ready_empty: () -> u64 {
     }
     return 0
 }
-
 
 export scheduler_pid_alive: (pid: u64) -> u64 {
     if scheduler_state.current != null {

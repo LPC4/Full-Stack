@@ -95,6 +95,41 @@ pub fn float_register_name(register: usize) -> Option<&'static str> {
     FLOAT_REGISTER_NAMES.get(register).copied()
 }
 
+/// Named control and status registers, with their 12-bit addresses.
+const CSR_ADDRESSES: &[(&str, u16)] = &[
+    // Machine mode
+    ("mstatus", 0x300),
+    ("misa", 0x301),
+    ("medeleg", 0x302),
+    ("mideleg", 0x303),
+    ("mie", 0x304),
+    ("mtvec", 0x305),
+    ("mscratch", 0x340),
+    ("mepc", 0x341),
+    ("mcause", 0x342),
+    ("mtval", 0x343),
+    ("mip", 0x344),
+    ("pmpcfg0", 0x3A0),
+    ("pmpaddr0", 0x3B0),
+    // Supervisor mode
+    ("sstatus", 0x100),
+    ("sie", 0x104),
+    ("stvec", 0x105),
+    ("sscratch", 0x140),
+    ("sepc", 0x141),
+    ("scause", 0x142),
+    ("stval", 0x143),
+    ("sip", 0x144),
+    ("satp", 0x180),
+];
+
+/// The address of a control and status register such as `sstatus`.
+pub fn csr_address(name: &str) -> Option<u16> {
+    CSR_ADDRESSES
+        .iter()
+        .find_map(|&(candidate, address)| (candidate == name).then_some(address))
+}
+
 pub fn is_register_name(name: &str) -> bool {
     IntReg::parse(name).is_some() || FpReg::parse(name).is_some()
 }

@@ -1,16 +1,16 @@
 ; Static ELF64 segment loading into the requested address space.
 
-files := import("kernel/fs/files.hll")
-framebuffer := import("kernel/arch/riscv64/framebuffer.hll")
-heap := import("kernel/mm/kernel_heap.hll")
-config := import("kernel/core/kernel_config.hll")
-mem := import("mem")
-pages := import("kernel/mm/physical_pages.hll")
+files         := import("kernel/fs/files.hll")
+framebuffer   := import("kernel/arch/riscv64/framebuffer.hll")
+heap          := import("kernel/mm/kernel_heap.hll")
+config        := import("kernel/core/kernel_config.hll")
+mem           := import("mem")
+pages         := import("kernel/mm/physical_pages.hll")
 address_space := import("kernel/mm/address_space.hll")
 
 ; --- State ---
 
-const PAGE_SIZE = 4096
+const PAGE_SIZE  = 4096
 const LOAD_FLAGS = config.PTE_READ + config.PTE_WRITE + config.PTE_EXECUTE + config.PTE_USER
 
 ; --- Public API ---
@@ -39,8 +39,8 @@ export elf_loader_load: (root: u64, fd: i64, header: u8*) -> Result<u64, ElfErro
     defer heap.free(program_header)
 
     file_length: u64 = files.fd_size(fd)
-    if entry_count == 0 or table_offset > file_length or
-       entry_count > (file_length - table_offset) / entry_size {
+    if entry_count == 0 || table_offset > file_length ||
+            entry_count > (file_length - table_offset) / entry_size {
         return Err(ElfError.TruncatedHeader)
     }
     loaded: i64 = 0
@@ -54,18 +54,18 @@ export elf_loader_load: (root: u64, fd: i64, header: u8*) -> Result<u64, ElfErro
             virtual_address: u64 = read_u64(program_header, 16)
             file_size: u64 = read_u64(program_header, 32)
             memory_size: u64 = read_u64(program_header, 40)
-            if virtual_address < 0x40000000 or virtual_address >= 0x60000000 or
-               virtual_address % PAGE_SIZE != 0 or memory_size == 0 or
-               memory_size > 0x60000000 - virtual_address or file_size > memory_size or
-               file_offset > file_length or file_size > file_length - file_offset {
+            if virtual_address < 0x40000000 || virtual_address >= 0x60000000 ||
+                    virtual_address % PAGE_SIZE != 0 || memory_size == 0 ||
+                    memory_size > 0x60000000 - virtual_address || file_size > memory_size ||
+                    file_offset > file_length || file_size > file_length - file_offset {
                 return Err(ElfError.InvalidSegment)
             }
-            if virtual_address < framebuffer.USER_BASE + framebuffer.PAGE_COUNT * PAGE_SIZE and
-               virtual_address + memory_size > framebuffer.USER_BASE {
+            if virtual_address < framebuffer.USER_BASE + framebuffer.PAGE_COUNT * PAGE_SIZE &&
+                    virtual_address + memory_size > framebuffer.USER_BASE {
                 return Err(ElfError.InvalidSegment)
             }
             entry: u64 = read_u64(header, 24)
-            if entry >= virtual_address and entry - virtual_address < memory_size {
+            if entry >= virtual_address && entry - virtual_address < memory_size {
                 entry_valid = true
             }
             loaded = loaded + 1
@@ -110,15 +110,15 @@ export elf_loader_load: (root: u64, fd: i64, header: u8*) -> Result<u64, ElfErro
 
 validate_header: (header: u8*) -> Result<u64, ElfError> {
     if @header != 0x7F || @(header + 1) != 69 ||
-       @(header + 2) != 76 || @(header + 3) != 70 ||
-       @(header + 4) != 2 || @(header + 5) != 1 || @(header + 6) != 1 ||
-       read_u16(header, 16) != 2 || read_u16(header, 18) != 243 ||
-       read_u32(header, 20) != 1 || read_u16(header, 52) != 64 ||
-       read_u16(header, 54) != 56 {
+            @(header + 2) != 76 || @(header + 3) != 70 ||
+            @(header + 4) != 2 || @(header + 5) != 1 || @(header + 6) != 1 ||
+            read_u16(header, 16) != 2 || read_u16(header, 18) != 243 ||
+            read_u32(header, 20) != 1 || read_u16(header, 52) != 64 ||
+            read_u16(header, 54) != 56 {
         return Err(ElfError.InvalidHeader)
     }
     entry: u64 = read_u64(header, 24)
-    if entry < 0x40000000 or entry >= 0x60000000 or entry % 4 != 0 {
+    if entry < 0x40000000 || entry >= 0x60000000 || entry % 4 != 0 {
         return Err(ElfError.InvalidHeader)
     }
     return Ok(entry)

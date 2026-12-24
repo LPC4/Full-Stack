@@ -48,6 +48,8 @@ pub enum Class {
     Label,
     /// Machine register.
     Register,
+    /// Control and status register, such as `sstatus`.
+    ControlRegister,
     /// Bracket the scanner calls out, such as an inline `asm` block's braces.
     Bracket,
     /// Assembler directive, such as `.text`.

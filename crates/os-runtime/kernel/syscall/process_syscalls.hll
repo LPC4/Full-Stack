@@ -13,29 +13,30 @@ uart          := import("kernel/arch/riscv64/uart.hll")
 user_memory   := import("kernel/mm/user_memory.hll")
 
 ; --- State ---
+
 struct ExecOptions {
-    path: u8[],
-    arg: u8*,
-    arg_len: u64,
-    out_fd: i64,
-    in_fd: i64,
+    path: u8[]
+    arg: u8*
+    arg_len: u64
+    out_fd: i64
+    in_fd: i64
 }
 
 struct ExecRequest {
-    path_ptr: u8*,
-    path_len: u64,
-    arg_ptr: u8*,
-    arg_len: u64,
-    out_fd: i64,
-    in_fd: i64,
+    path_ptr: u8*
+    path_len: u64
+    arg_ptr: u8*
+    arg_len: u64
+    out_fd: i64
+    in_fd: i64
 }
 
-const SIGKILL = 9
-const INPUT_INTR_CHAR = 3
+const SIGKILL          = 9
+const INPUT_INTR_CHAR  = 3
 const WAIT_INTERRUPTED = 0xFFFFFFFFFFFFFFFE
-const USER_ARG_BASE = 0x7FF00000
-const USER_ARG_FLAGS = config.PTE_READ + config.PTE_WRITE + config.PTE_USER
-const USER_ARG_MAX = 4095
+const USER_ARG_BASE    = 0x7FF00000
+const USER_ARG_FLAGS   = config.PTE_READ + config.PTE_WRITE + config.PTE_USER
+const USER_ARG_MAX     = 4095
 
 ; --- Public API ---
 
@@ -46,11 +47,11 @@ export process_syscalls_exec: (frame: layout.TrapFrame*) -> layout.SysAction {
         return fail(frame)
     }
     options: ExecOptions = {
-        .path = path[0..path_len],
-        .arg = frame.x12 as u8*,
-        .arg_len = frame.x13,
-        .out_fd = 0,
-        .in_fd = 0,
+        .path    = path[0..path_len]
+        .arg     = frame.x12 as u8*
+        .arg_len = frame.x13
+        .out_fd  = 0
+        .in_fd   = 0
     }
     frame.x10 = spawn_process(options) as u64
     return Continue
@@ -67,11 +68,11 @@ export process_syscalls_exec_redirected: (frame: layout.TrapFrame*) -> layout.Sy
         return fail(frame)
     }
     options: ExecOptions = {
-        .path = path[0..request.path_len],
-        .arg = request.arg_ptr,
-        .arg_len = request.arg_len,
-        .out_fd = request.out_fd,
-        .in_fd = request.in_fd,
+        .path    = path[0..request.path_len]
+        .arg     = request.arg_ptr
+        .arg_len = request.arg_len
+        .out_fd  = request.out_fd
+        .in_fd   = request.in_fd
     }
     frame.x10 = spawn_process(options) as u64
     return Continue
@@ -88,7 +89,7 @@ export process_syscalls_fork: (frame: layout.TrapFrame*) -> layout.SysAction {
     child.page_root = address_space.create()
     child.parent_pid = parent.pid
     child.heap_brk = parent.heap_brk
-    if child.page_root == 0 or address_space.copy_user(parent.page_root, child.page_root) == 0 {
+    if child.page_root == 0 || address_space.copy_user(parent.page_root, child.page_root) == 0 {
         tasks.discard(child)
         return fail(frame)
     }
@@ -173,7 +174,7 @@ spawn_process: (options: ExecOptions) -> i64 {
     defer heap.free(argument)
     if options.arg_len != 0 {
         if options.arg_len > USER_ARG_MAX ||
-           user_memory.validate(tasks.current_root(), options.arg, options.arg_len, 0) == 0 {
+                user_memory.validate(tasks.current_root(), options.arg, options.arg_len, 0) == 0 {
             return -1 as i64
         }
         mem.copy(argument, options.arg, options.arg_len)

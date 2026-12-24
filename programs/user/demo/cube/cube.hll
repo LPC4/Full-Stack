@@ -2,7 +2,7 @@
 ; RGBA8888 pixels, double-buffered, WASD via poll_key. See OS spec ch.10.4.
 
 console := import("console")
-sys := import("sys")
+sys     := import("sys")
 
 ; Camera distance pushed onto z so the projected z stays positive.
 DIST: f64 = 4.0
@@ -242,9 +242,9 @@ project_all: () {
 ; Pixel-buffer byte size; the control registers sit immediately after it.
 const FB_BYTES = 307200
 ; Control-register offsets relative to (_fb_base + FB_BYTES).
-const FB_FILL = 0
+const FB_FILL    = 0
 const FB_PRESENT = 4
-const FB_DBMODE = 8
+const FB_DBMODE  = 8
 
 ; Enable double buffering so the GUI only ever shows complete frames (no flicker).
 enable_double_buffer: () {

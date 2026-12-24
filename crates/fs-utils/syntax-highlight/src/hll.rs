@@ -331,17 +331,16 @@ fn collect_enum_variants(tokens: &[String], enum_index: usize, symbols: &mut Hll
     let mut paren_depth = 0;
     let mut bracket_depth = 0;
     let mut angle_depth = 0;
-    let mut expect_variant = true;
 
     while cursor < tokens.len() && brace_depth > 0 {
         let token = &tokens[cursor];
-        if brace_depth == 1 && paren_depth == 0 && bracket_depth == 0 && angle_depth == 0 {
-            if expect_variant && is_symbol_identifier(token) {
-                symbols.enum_variants.insert(token.clone());
-                expect_variant = false;
-            } else if token == "," {
-                expect_variant = true;
-            }
+        if brace_depth == 1
+            && paren_depth == 0
+            && bracket_depth == 0
+            && angle_depth == 0
+            && is_symbol_identifier(token)
+        {
+            symbols.enum_variants.insert(token.clone());
         }
         match token.as_str() {
             "{" => brace_depth += 1,
@@ -490,6 +489,8 @@ fn push_inline_asm_code_part(out: &mut Out, base: usize, code_part: &str) {
                 Class::Label
             } else if is_register_word(word) {
                 Class::Register
+            } else if riscv_model::csr_address(word).is_some() {
+                Class::ControlRegister
             } else if word.starts_with('.') {
                 Class::Directive
             } else if !seen_mnemonic {
@@ -756,5 +757,22 @@ main: () -> i32 {
         let source = "main: () {\n    asm { mv a0, $slice.ptr }\n}\n";
         assert_eq!(classes_for(source, "$slice.ptr"), [Class::Identifier]);
         assert_eq!(classes_for(source, "a0"), [Class::Register]);
+    }
+
+    #[test]
+    fn inline_asm_control_registers_get_their_own_class() {
+        let source = "sepc: i64 = 0\nf: () {\n    asm { csrw sepc, t0 }\n}\n";
+        assert_eq!(
+            classes_for(source, "sepc"),
+            [Class::Text, Class::ControlRegister]
+        );
+    }
+
+    #[test]
+    fn newline_separated_enum_variants_are_recognized() {
+        let source = "enum Shape {\n    Unit\n    Circle(i32)\n    Empty\n}\n";
+        for variant in ["Unit", "Circle", "Empty"] {
+            assert_eq!(classes_for(source, variant), [Class::Variant]);
+        }
     }
 }

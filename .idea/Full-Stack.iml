@@ -33,6 +33,8 @@
       <sourceFolder url="file://$MODULE_DIR$/benches/runner/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/riscv-model/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/crates/hll-ir/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/fs-utils/source-fmt/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/crates/fs-utils/syntax-highlight/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

@@ -217,9 +217,9 @@ fn syscall_trace_entry_layout_matches_inspector_format() {
 fn kernel_layout_gate_detects_size_and_field_order_changes() {
     let source = os_runtime::module_source("kernel/core/kernel_abi.hll").unwrap();
     let original = record_layout(source, "Pcb");
-    let enlarged = source.replace("heap_brk: u64,", "heap_brk: u64[2],");
+    let enlarged = source.replace("heap_brk: u64\n", "heap_brk: u64[2]\n");
     assert_ne!(record_layout(&enlarged, "Pcb").size, original.size);
-    let reordered = source.replace("pid: u64,\n    state: u64,", "state: u64,\n    pid: u64,");
+    let reordered = source.replace("pid: u64\n    state: u64\n", "state: u64\n    pid: u64\n");
     let changed = record_layout(&reordered, "Pcb");
     assert_eq!(changed.size, original.size);
     assert_ne!(changed.fields, original.fields);

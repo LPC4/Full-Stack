@@ -1,5 +1,6 @@
 ; Pseudo-random indices from a 16-bit LCG over the same 64 KiB working
 ; set: worst-case locality, biggest realistic-vs-off cycle ratio.
+
 console := import("console")
 
 main: () -> i32 {

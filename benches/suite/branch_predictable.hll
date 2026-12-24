@@ -1,5 +1,6 @@
 ; Same LCG work as branch_random, but the branch tests a slowly-changing
 ; counter bit pattern instead of the seed: nearly always predicted.
+
 console := import("console")
 
 main: () -> i32 {

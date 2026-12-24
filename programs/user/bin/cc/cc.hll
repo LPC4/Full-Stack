@@ -1,13 +1,15 @@
 ; In-VM HLL-0 compiler: `cc <src.hll> <out.s>`.
+
 console := import("console")
-sys := import("sys")
-cstr := import("cstr")
-text := import("../../lib/text.hll")
-ascii := import("ascii")
+sys     := import("sys")
+cstr    := import("cstr")
+text    := import("../../lib/text.hll")
+ascii   := import("ascii")
 runtime := import("runtime")
 codegen := import("./cc_codegen.hll")
 
 ; --- Compiler state ---
+
 src: u8* = null
 src_len: u64 = 0
 
@@ -45,6 +47,7 @@ export perr: (msg: u8*) {
 }
 
 ; --- Output emission ---
+
 emit_ch: (c: u8) {
     if asmlen < 32768 {
         asmout[asmlen] = c
@@ -83,6 +86,7 @@ export emit_int: (v: i64) {
 }
 
 ; --- Tokenizer ---
+
 push_tok: (kind: TokenKind, val: i64) {
     if ntok < 2048 {
         t: Token* = &toks[ntok]
@@ -97,28 +101,28 @@ push_tok: (kind: TokenKind, val: i64) {
 
 token_tag: (kind: TokenKind) -> i64 {
     return match kind {
-        TokEof    -> 0
-        TokInt    -> 1
-        TokIdent  -> 2
+        TokEof -> 0
+        TokInt -> 1
+        TokIdent -> 2
         TokLParen -> 3
         TokRParen -> 4
         TokLBrace -> 5
         TokRBrace -> 6
-        TokComma  -> 7
-        TokColon  -> 8
-        TokArrow  -> 9
+        TokComma -> 7
+        TokColon -> 8
+        TokArrow -> 9
         TokAssign -> 10
-        TokPlus   -> 11
-        TokMinus  -> 12
-        TokStar   -> 13
-        TokSlash  -> 14
-        TokPct    -> 15
-        TokLt     -> 16
-        TokLe     -> 17
-        TokGt     -> 18
-        TokGe     -> 19
-        TokEq     -> 20
-        TokNe     -> 21
+        TokPlus -> 11
+        TokMinus -> 12
+        TokStar -> 13
+        TokSlash -> 14
+        TokPct -> 15
+        TokLt -> 16
+        TokLe -> 17
+        TokGt -> 18
+        TokGe -> 19
+        TokEq -> 20
+        TokNe -> 21
     }
 }
 
@@ -192,7 +196,7 @@ scan_punct: (i: u64) -> u64 {
         '%' -> { push_tok(TokenKind.TokPct, 0) }
         '<' -> { push_tok(TokenKind.TokLt, 0) }
         '>' -> { push_tok(TokenKind.TokGt, 0) }
-        _   -> { perr("bad character".ptr) }
+        _ -> { perr("bad character".ptr) }
     }
     return i + 1
 }
@@ -204,7 +208,7 @@ char_escape: (e: u8) -> i64 {
         'r' -> 13
         'b' -> 8
         '0' -> 0
-        _   -> e as i64
+        _ -> e as i64
     }
 }
 
@@ -280,6 +284,7 @@ tokenize: () {
 }
 
 ; --- Token cursor ---
+
 cur_kind: () -> TokenKind {
     if pos < ntok {
         t: Token* = &toks[pos]
@@ -323,6 +328,7 @@ expect: (k: TokenKind, msg: u8*) {
 }
 
 ; --- AST ---
+
 mk: (kind: NodeKind) -> i64 {
     id: i64 = nnode
     nd: Node* = &nodes[id]
@@ -341,6 +347,7 @@ set_name: (node: i64, s: u8*) {
 }
 
 ; --- Locals ---
+
 add_local: (name: u8*) -> i64 {
     slot: i64 = loc_count
     text.copy_name16(loc_name + (slot as u64) * 16, cstr.view(name, 16))
@@ -359,20 +366,21 @@ find_local: (name: u8*) -> i64 {
 }
 
 ; --- Expressions ---
+
 is_mulop: (k: TokenKind) -> i64 {
     return match k {
-        TokStar  -> 1
+        TokStar -> 1
         TokSlash -> 1
-        TokPct   -> 1
-        _        -> 0
+        TokPct -> 1
+        _ -> 0
     }
 }
 
 is_addop: (k: TokenKind) -> i64 {
     return match k {
-        TokPlus  -> 1
+        TokPlus -> 1
         TokMinus -> 1
-        _        -> 0
+        _ -> 0
     }
 }
 
@@ -382,7 +390,7 @@ is_relop: (k: TokenKind) -> i64 {
         TokLe -> 1
         TokGt -> 1
         TokGe -> 1
-        _     -> 0
+        _ -> 0
     }
 }
 
@@ -390,67 +398,67 @@ is_eqop: (k: TokenKind) -> i64 {
     return match k {
         TokEq -> 1
         TokNe -> 1
-        _     -> 0
+        _ -> 0
     }
 }
 
 parse_primary: () -> i64 {
     k: TokenKind = cur_kind()
     match k {
-    TokInt -> {
-        v: i64 = cur_val()
-        adv()
-        n: i64 = mk(NodeKind.NodeInt)
-        nd: Node* = &nodes[n]
-        nd.a = v
-        return n
-    }
-    TokLParen -> {
-        adv()
-        e: i64 = parse_expr()
-        expect(TokenKind.TokRParen, "expected )".ptr)
-        return e
-    }
-    TokIdent -> {
-        nm: u8[24] = []
-        text.copy_name16(&nm[0], cur_txt())
-        adv()
-        if kind_is(cur_kind(), TokenKind.TokLParen) {
+        TokInt -> {
+            v: i64 = cur_val()
             adv()
-            n: i64 = mk(NodeKind.NodeCall)
-            set_name(n, &nm[0])
-            astart: i64 = ncallarg
-            cnt: i64 = 0
-            if kind_is(cur_kind(), TokenKind.TokRParen) == false {
-                while 1 == 1 {
-                    a: i64 = parse_expr()
-                    call_args[ncallarg] = a
-                    ncallarg = ncallarg + 1
-                    cnt = cnt + 1
-                    if kind_is(cur_kind(), TokenKind.TokComma) {
-                        adv()
-                    } else {
-                        break
-                    }
-                }
-            }
-            expect(TokenKind.TokRParen, "expected ) in call".ptr)
+            n: i64 = mk(NodeKind.NodeInt)
             nd: Node* = &nodes[n]
-            nd.b = astart
-            nd.c = cnt
+            nd.a = v
             return n
         }
-        slot: i64 = find_local(&nm[0])
-        if slot < 0 {
-            perr("unknown variable".ptr)
-            slot = 0
+        TokLParen -> {
+            adv()
+            e: i64 = parse_expr()
+            expect(TokenKind.TokRParen, "expected )".ptr)
+            return e
         }
-        n: i64 = mk(NodeKind.NodeVar)
-        nd: Node* = &nodes[n]
-        nd.a = slot
-        return n
-    }
-    _ -> {}
+        TokIdent -> {
+            nm: u8[24] = []
+            text.copy_name16(&nm[0], cur_txt())
+            adv()
+            if kind_is(cur_kind(), TokenKind.TokLParen) {
+                adv()
+                n: i64 = mk(NodeKind.NodeCall)
+                set_name(n, &nm[0])
+                astart: i64 = ncallarg
+                cnt: i64 = 0
+                if kind_is(cur_kind(), TokenKind.TokRParen) == false {
+                    while 1 == 1 {
+                        a: i64 = parse_expr()
+                        call_args[ncallarg] = a
+                        ncallarg = ncallarg + 1
+                        cnt = cnt + 1
+                        if kind_is(cur_kind(), TokenKind.TokComma) {
+                            adv()
+                        } else {
+                            break
+                        }
+                    }
+                }
+                expect(TokenKind.TokRParen, "expected ) in call".ptr)
+                nd: Node* = &nodes[n]
+                nd.b = astart
+                nd.c = cnt
+                return n
+            }
+            slot: i64 = find_local(&nm[0])
+            if slot < 0 {
+                perr("unknown variable".ptr)
+                slot = 0
+            }
+            n: i64 = mk(NodeKind.NodeVar)
+            nd: Node* = &nodes[n]
+            nd.a = slot
+            return n
+        }
+        _ -> {}
     }
     perr("expected expression".ptr)
     return mk(NodeKind.NodeInt)
@@ -521,6 +529,7 @@ parse_expr: () -> i64 {
 }
 
 ; --- Statements and functions ---
+
 parse_stmt: () -> i64 {
     k: TokenKind = cur_kind()
     if kind_is(k, TokenKind.TokIdent) {
@@ -688,8 +697,8 @@ main: () -> i32 {
     fns = new(Fn, 64)
     loc_name = new(u8, 1024)
     asmout = new(u8, 32768)
-    if src == null or toks == null or nodes == null or call_args == null or
-        fns == null or loc_name == null or asmout == null {
+    if src == null || toks == null || nodes == null || call_args == null ||
+            fns == null || loc_name == null || asmout == null {
         console.writeln("cc: out of memory".ptr)
         return 1
     }

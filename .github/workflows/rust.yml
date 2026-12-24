@@ -42,6 +42,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Check HLL and assembly formatting
+        run: cargo fmt-hll --check
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 

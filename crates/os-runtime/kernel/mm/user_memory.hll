@@ -37,7 +37,7 @@ validate_range: (root: u64, ptr: u8*, len: u64, write: i64) -> Result<u64, UserC
 }
 
 copy_path: (root: u64, src: u8*, len: u64, dst: u8*) -> Result<u64, UserCopyError> {
-    if len == 0 or len > PATH_MAX {
+    if len == 0 || len > PATH_MAX {
         return Err(UserCopyError.InvalidPath)
     }
     validate_range(root, src, len, 0)?

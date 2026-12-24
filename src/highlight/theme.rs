@@ -11,9 +11,9 @@ mod palette {
 }
 
 use palette::{
-    SYNTAX_BRACKET, SYNTAX_BUILTIN_TYPE, SYNTAX_COMMENT, SYNTAX_DIRECTIVE, SYNTAX_FUNCTION,
-    SYNTAX_GENERIC, SYNTAX_IDENTIFIER, SYNTAX_KEYWORD, SYNTAX_LABEL, SYNTAX_NUMBER,
-    SYNTAX_REGISTER, SYNTAX_STRING, SYNTAX_TYPE, SYNTAX_VARIANT,
+    SYNTAX_BRACKET, SYNTAX_BUILTIN_TYPE, SYNTAX_COMMENT, SYNTAX_CSR, SYNTAX_DIRECTIVE,
+    SYNTAX_FUNCTION, SYNTAX_GENERIC, SYNTAX_IDENTIFIER, SYNTAX_KEYWORD, SYNTAX_LABEL,
+    SYNTAX_NUMBER, SYNTAX_REGISTER, SYNTAX_STRING, SYNTAX_TYPE, SYNTAX_VARIANT,
 };
 
 /// Token colors used by the syntax highlighters. A future editor can swap this
@@ -26,6 +26,7 @@ pub struct SyntaxPalette {
     pub comment: Color32,
     pub label: Color32,
     pub register: Color32,
+    pub control_register: Color32,
     pub bracket: Color32,
     pub directive: Color32,
     pub identifier: Color32,
@@ -45,6 +46,7 @@ impl SyntaxPalette {
             comment: SYNTAX_COMMENT,
             label: SYNTAX_LABEL,
             register: SYNTAX_REGISTER,
+            control_register: SYNTAX_CSR,
             bracket: SYNTAX_BRACKET,
             directive: SYNTAX_DIRECTIVE,
             identifier: SYNTAX_IDENTIFIER,

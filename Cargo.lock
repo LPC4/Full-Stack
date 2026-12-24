@@ -1330,9 +1330,6 @@ dependencies = [
 [[package]]
 name = "fs_utils"
 version = "0.1.0"
-dependencies = [
- "riscv_model",
-]
 
 [[package]]
 name = "full_stack"
@@ -1355,6 +1352,8 @@ dependencies = [
  "riscv_model",
  "serde",
  "serde_json",
+ "source_fmt",
+ "syntax_highlight",
  "virtual_machine",
  "wasm-bindgen-futures",
  "web-sys",
@@ -1365,10 +1364,10 @@ dependencies = [
 name = "full_stack_guide"
 version = "0.1.0"
 dependencies = [
- "fs_utils",
  "pulldown-cmark",
  "serde",
  "serde_json",
+ "syntax_highlight",
  "toml",
 ]
 
@@ -1377,12 +1376,12 @@ name = "full_stack_guide_wasm"
 version = "0.1.0"
 dependencies = [
  "asm_to_binary",
- "fs_utils",
  "hll_to_ir",
  "ir_to_asm",
  "riscv_model",
  "serde",
  "serde-wasm-bindgen",
+ "syntax_highlight",
  "virtual_machine",
  "wasm-bindgen",
 ]
@@ -3481,6 +3480,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "source_fmt"
+version = "0.1.0"
+dependencies = [
+ "hll_to_ir",
+]
+
+[[package]]
 name = "spirv"
 version = "0.4.0+sdk-1.4.341.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3538,6 +3544,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "syntax_highlight"
+version = "0.1.0"
+dependencies = [
+ "riscv_model",
 ]
 
 [[package]]

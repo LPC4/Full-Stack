@@ -3,12 +3,12 @@
 ; --- State ---
 
 const BASE = 0x10000000
-const IER = BASE + 1
-const LSR = BASE + 5
+const IER  = BASE + 1
+const LSR  = BASE + 5
 
 struct InputState {
-    valid: u64,
-    byte: u64,
+    valid: u64
+    byte: u64
 }
 
 input: InputState = { .valid = 0, .byte = 0 }
@@ -50,4 +50,3 @@ export uart_mask_receive: () {
     register: u8* = IER as u8*
     @register = 0 as u8
 }
-

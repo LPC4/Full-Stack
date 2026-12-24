@@ -1,5 +1,6 @@
 ; Load-use hazard chain: each loaded value is the next load address,
 ; so the pipeline stalls on every iteration.
+
 console := import("console")
 
 main: () -> i32 {

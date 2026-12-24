@@ -1,5 +1,6 @@
 ; Read-modify-write array traversal with regalloc OFF in both variants.
 ; slot reloads and address arithmetic are what the peephole pass folds.
+
 console := import("console")
 
 main: () -> i32 {

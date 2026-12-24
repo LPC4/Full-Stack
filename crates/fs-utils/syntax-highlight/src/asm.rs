@@ -57,6 +57,16 @@ const INSTRUCTIONS: &[&str] = &[
     "ebreak",
     "fence",
     "fence.i",
+    // Zicsr and privileged
+    "csrrw",
+    "csrrs",
+    "csrrc",
+    "csrr",
+    "csrw",
+    "mret",
+    "sret",
+    "wfi",
+    "sfence.vma",
     "mul",
     "mulh",
     "mulhsu",
@@ -264,6 +274,9 @@ pub(crate) fn highlight(code: &str, out: &mut Out) {
                 } else if riscv_model::is_register_name(word) {
                     out.push(base + start, base + end, Class::Register);
                     start = end;
+                } else if riscv_model::csr_address(word).is_some() {
+                    out.push(base + start, base + end, Class::ControlRegister);
+                    start = end;
                 } else if DIRECTIVES.contains(&word) {
                     out.push(base + start, base + end, Class::Directive);
                     start = end;
@@ -304,5 +317,33 @@ pub(crate) fn highlight(code: &str, out: &mut Out) {
             out.push(base + len, base + len + 1, Class::Plain);
         }
         base += segment.len();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_registers_differ_from_general_registers() {
+        let source = "csrrw sp, sscratch, sp # sepc";
+        let mut out = Out::default();
+        highlight(source, &mut out);
+        let classes: Vec<(&str, Class)> = out
+            .spans
+            .iter()
+            .filter(|span| span.class != Class::Plain)
+            .map(|span| (&source[span.start..span.end], span.class))
+            .collect();
+        assert_eq!(
+            classes,
+            [
+                ("csrrw", Class::Keyword),
+                ("sp", Class::Register),
+                ("sscratch", Class::ControlRegister),
+                ("sp", Class::Register),
+                ("# sepc", Class::Comment),
+            ]
+        );
     }
 }

@@ -1,4 +1,5 @@
 ; 32x32 integer matmul repeated {{N}} times: the showcase loop nest.
+
 console := import("console")
 
 main: () -> i32 {

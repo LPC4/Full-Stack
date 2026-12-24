@@ -4,13 +4,13 @@
 
 export system_shutdown: (code: i64) {
     asm {
-        mv   a0, $code
-        li   t0, 268500992
-        sd   a0, 0(t0)
+        mv a0, $code
+        li t0, 268500992
+        sd a0, 0(t0)
     }
     asm {
-    .Lsystem_halt:
+        .Lsystem_halt:
         wfi
-        j    .Lsystem_halt
+        j .Lsystem_halt
     }
 }

@@ -1,4 +1,3 @@
-//! Shared manifest parsing and syntax highlighting utilities.
+//! Shared `.build` manifest parsing.
 
 pub mod build_manifest;
-pub mod syntax_highlight;

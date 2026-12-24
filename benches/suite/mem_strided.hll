@@ -1,5 +1,6 @@
 ; Stride-8 walk (64 bytes, one element per cache line) with a rotating
 ; start offset so every line is touched: L1 reuse collapses.
+
 console := import("console")
 
 main: () -> i32 {

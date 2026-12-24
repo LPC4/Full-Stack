@@ -2012,7 +2012,7 @@ simple_malloc: (size: u64) -> u8* {
 
 	i: u64 = 0
 	while i < block_count {
-		if blocks[i].is_free and blocks[i].size >= size {
+		if blocks[i].is_free && blocks[i].size >= size {
 			blocks[i].is_free = false
 			return blocks[i].ptr
 		}

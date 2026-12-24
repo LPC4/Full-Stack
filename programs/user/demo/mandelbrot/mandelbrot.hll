@@ -2,7 +2,7 @@
 ; See OS spec ch.10.4.
 
 console := import("console")
-sys := import("sys")
+sys     := import("sys")
 
 ; Framebuffer base virtual address (filled in by sys.map_fb).
 _fb_base: u64 = 0

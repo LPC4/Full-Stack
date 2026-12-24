@@ -6,6 +6,7 @@
 //!   hll-to-ir  Compile an HLL source file and print the IR.
 //!   hll-to-asm Compile an HLL source file and print the RISC-V assembly.
 //!   run        Compile (or load) a program and execute it in the VM.
+//!   fmt        Format HLL and assembly sources.
 //!   help       Print usage.
 
 #![allow(
@@ -21,6 +22,8 @@
     reason = "CLI maps parse failures to stable user-facing diagnostics"
 )]
 #![warn(rust_2018_idioms)]
+
+mod fmt_command;
 
 use asm_to_binary::AssembledOutput;
 use asm_to_binary::rv_instruction::RvInstruction;
@@ -79,6 +82,7 @@ enum Subcommand {
     HllToIr,
     HllToAsm,
     Run,
+    Fmt,
     Help,
 }
 
@@ -90,6 +94,7 @@ struct Args {
     mode: TargetMode,
     max_steps: u64,
     emit_object: bool,
+    check: bool,
 }
 
 impl Args {
@@ -115,6 +120,7 @@ fn run_cli() -> Result<ExitCode, CliError> {
         Subcommand::HllToIr => cmd_hll_to_ir(&args),
         Subcommand::HllToAsm => cmd_hll_to_asm(&args),
         Subcommand::Run => cmd_run(&args),
+        Subcommand::Fmt => fmt_command::run(&args.inputs, args.check),
         Subcommand::Help => {
             print_help();
             Ok(ExitCode::SUCCESS)
@@ -134,6 +140,7 @@ fn parse_args() -> Result<Args, CliError> {
         Some("hll-to-ir") => Subcommand::HllToIr,
         Some("hll-to-asm") => Subcommand::HllToAsm,
         Some("run") => Subcommand::Run,
+        Some("fmt") => Subcommand::Fmt,
         Some("help" | "--help" | "-h") | None => Subcommand::Help,
         Some(other) => {
             return Err(CliError::Usage(format!(
@@ -147,6 +154,7 @@ fn parse_args() -> Result<Args, CliError> {
     let mut mode = TargetMode::Hosted;
     let mut max_steps = 50_000_000u64;
     let mut emit_object = false;
+    let mut check = false;
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
@@ -173,6 +181,9 @@ fn parse_args() -> Result<Args, CliError> {
             "--emit-o" => {
                 emit_object = true;
             }
+            "--check" => {
+                check = true;
+            }
             other if !other.starts_with('-') => {
                 inputs.push(other.to_owned());
             }
@@ -191,6 +202,7 @@ fn parse_args() -> Result<Args, CliError> {
         mode,
         max_steps,
         emit_object,
+        check,
     })
 }
 
@@ -653,6 +665,7 @@ fn print_help() {
              hll-to-ir  <input.hll>   Compile HLL source to IR (printed to stdout)\n\
              hll-to-asm <input.hll>   Compile HLL source to RISC-V assembly\n\
              run        <input>       Compile and run through the VM\n\
+             fmt        [path]...     Format .hll and .s files in place (default: .)\n\
              help                     Show this message\n\
          \n\
          OPTIONS\n\
@@ -664,6 +677,7 @@ fn print_help() {
          \n\
                  --emit-o                 For `hll-to-asm`, emit a relocatable `.o` file\n\
                  --max-steps <n>          VM step limit for `run` (default: 50000000)\n\
+                 --check                  For `fmt`, only report files that need formatting\n\
          \n\
          EXAMPLES\n\
          \n\
@@ -686,6 +700,9 @@ fn print_help() {
              fsc run        program.hll --mode freestanding\n\
              fsc run        crates/os-runtime/kernel/kernel.build --max-steps 50000000\n\
              fsc run        program.s\n\
+         \n\
+             fsc fmt\n\
+             fsc fmt        programs/user --check\n\
          \n\
          LINK\n\
          \n\

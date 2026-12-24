@@ -1,8 +1,8 @@
 ; Sv39 page-table construction and validation.
 
-config := import("kernel/core/kernel_config.hll")
-mem := import("mem")
-pages := import("kernel/mm/physical_pages.hll")
+config  := import("kernel/core/kernel_config.hll")
+mem     := import("mem")
+pages   := import("kernel/mm/physical_pages.hll")
 runtime := import("runtime")
 
 ; --- State ---
@@ -22,12 +22,12 @@ export page_tables_map: (root: u64, virtual: u64, physical: u64, flags: u64) {
 }
 
 export page_tables_try_map: (root: u64, virtual: u64, physical: u64, flags: u64) -> u64 {
-    if root == 0 or virtual % PAGE_SIZE != 0 or physical % PAGE_SIZE != 0 {
+    if root == 0 || virtual % PAGE_SIZE != 0 || physical % PAGE_SIZE != 0 {
         return 0
     }
     upper: u64 = virtual >> 39
     sign: u64 = (virtual >> 38) & 1
-    if (sign == 0 and upper != 0) or (sign != 0 and upper != 0x1FFFFFF) {
+    if (sign == 0 && upper != 0) || (sign != 0 && upper != 0x1FFFFFF) {
         return 0
     }
     level2: u64* = root as u64*
@@ -58,8 +58,8 @@ export page_tables_validate_user: (root: u64, address: u64, len: u64, write: i64
         return 1
     }
     end: u64 = address + len
-    if root == 0 or address == 0 or end <= address or
-       (address >> 39) != 0 or ((end - 1) >> 39) != 0 {
+    if root == 0 || address == 0 || end <= address ||
+            (address >> 39) != 0 || ((end - 1) >> 39) != 0 {
         return 0
     }
 
@@ -81,7 +81,7 @@ export page_tables_validate_user: (root: u64, address: u64, len: u64, write: i64
         if (leaf & required) != required {
             return 0
         }
-        if write != 0 and (leaf & config.PTE_WRITE) == 0 {
+        if write != 0 && (leaf & config.PTE_WRITE) == 0 {
             return 0
         }
         page = page + PAGE_SIZE
@@ -113,7 +113,7 @@ walk_or_alloc: (table: u64*, index: u64) -> u64* {
 }
 
 is_branch: (entry: u64) -> bool {
-    return (entry & config.PTE_VALID) != 0 and
+    return (entry & config.PTE_VALID) != 0 &&
         (entry & (config.PTE_READ + config.PTE_WRITE + config.PTE_EXECUTE)) == 0
 }
 

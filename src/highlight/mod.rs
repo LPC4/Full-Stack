@@ -3,7 +3,7 @@
 pub mod theme;
 
 use egui::text::LayoutJob;
-use fs_utils::syntax_highlight::{self, Class, Lang};
+use syntax_highlight::{Class, Lang};
 
 pub use theme::SyntaxPalette;
 
@@ -51,6 +51,7 @@ fn color_for(class: Class, palette: &SyntaxPalette, theme: &egui::Style) -> Opti
         Class::Comment => Some(palette.comment),
         Class::Label => Some(palette.label),
         Class::Register => Some(palette.register),
+        Class::ControlRegister => Some(palette.control_register),
         Class::Bracket => Some(palette.bracket),
         Class::Directive => Some(palette.directive),
         Class::Identifier => Some(palette.identifier),
@@ -183,6 +184,20 @@ main: () -> i32 {
         assert_ne!(palette.variant, palette.function);
         assert_ne!(palette.variant, palette.builtin_type);
         assert_ne!(palette.function, palette.generic);
+    }
+
+    #[test]
+    fn control_registers_stand_out_from_general_registers() {
+        let style = egui::Style::default();
+        let palette = SyntaxPalette::dark();
+        assert_ne!(palette.control_register, palette.register);
+        for job in [
+            highlight_assembly(&style, "csrr t0, sepc"),
+            highlight_code(&style, "asm { csrr t0, sepc }"),
+        ] {
+            assert_eq!(word_color(&job, "t0"), Some(palette.register));
+            assert_eq!(word_color(&job, "sepc"), Some(palette.control_register));
+        }
     }
 
     // The job must reproduce the input exactly, or the editor would show altered text.

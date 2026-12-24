@@ -1,6 +1,8 @@
 [workspace]
 members = [
     "crates/fs-utils",
+    "crates/fs-utils/source-fmt",
+    "crates/fs-utils/syntax-highlight",
     "crates/os-runtime",
     "crates/riscv-model",
     "crates/asm-to-binary",
@@ -35,21 +37,23 @@ default = ["gui"]
 gui = ["dep:egui", "dep:eframe", "dep:egui_dock", "dep:egui-phosphor", "dep:rfd"]
 
 [dependencies]
-fs_utils        = { path = "crates/fs-utils" }
-os_runtime      = { path = "crates/os-runtime" }
-hll_to_ir       = { path = "crates/hll-to-ir" }
-ir_to_asm       = { path = "crates/ir-to-asm" }
-asm_to_binary   = { path = "crates/asm-to-binary" }
-riscv_model     = { path = "crates/riscv-model" }
-virtual_machine = { path = "crates/virtual-machine" }
-egui            = { version = "0.35.0", optional = true }
-eframe          = { version = "0.35.0", features = ["persistence"], optional = true }
-egui_dock       = { version = "0.20.1", optional = true }
-serde           = { version = "1.0.219", features = ["derive"] }
-serde_json      = "1.0"
-log             = "0.4.27"
-web-time        = "1.1.0"
-egui-phosphor = { version = "0.13.0", default-features = false, features = ["regular"], optional = true }
+fs_utils         = { path = "crates/fs-utils" }
+os_runtime       = { path = "crates/os-runtime" }
+hll_to_ir        = { path = "crates/hll-to-ir" }
+ir_to_asm        = { path = "crates/ir-to-asm" }
+asm_to_binary    = { path = "crates/asm-to-binary" }
+riscv_model      = { path = "crates/riscv-model" }
+source_fmt       = { path = "crates/fs-utils/source-fmt" }
+syntax_highlight = { path = "crates/fs-utils/syntax-highlight" }
+virtual_machine  = { path = "crates/virtual-machine" }
+egui             = { version = "0.35.0", optional = true }
+eframe           = { version = "0.35.0", features = ["persistence"], optional = true }
+egui_dock        = { version = "0.20.1", optional = true }
+serde            = { version = "1.0.219", features = ["derive"] }
+serde_json       = "1.0"
+log              = "0.4.27"
+web-time         = "1.1.0"
+egui-phosphor    = { version = "0.13.0", default-features = false, features = ["regular"], optional = true }
 
 [dev-dependencies]
 egui_kittest   = { version = "0.35.0", features = ["eframe"] }

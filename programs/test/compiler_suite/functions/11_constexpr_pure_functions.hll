@@ -33,9 +33,9 @@ max_value: (a: i32, b: i32) -> i32 {
 }
 
 ; Compile-time constants using pure functions
-const FACT_5 = factorial(5)
+const FACT_5  = factorial(5)
 const FACT_10 = factorial(10)
-const FIB_10 = fibonacci(10)
+const FIB_10  = fibonacci(10)
 const COMPLEX = add_multiply(2, 3, 4)
 const MAX_VAL = max_value(42, 17)
 
@@ -43,10 +43,10 @@ const MAX_VAL = max_value(42, 17)
 const NESTED = factorial(fibonacci(6))
 
 main: () {
-    print(FACT_5)      ; Should be 120
-    print(FACT_10)     ; Should be 3628800
-    print(FIB_10)      ; Should be 55
-    print(COMPLEX)     ; Should be 20
-    print(MAX_VAL)     ; Should be 42
-    print(NESTED)      ; Should be factorial(8) = 40320
+    print(FACT_5)   ; Should be 120
+    print(FACT_10)  ; Should be 3628800
+    print(FIB_10)   ; Should be 55
+    print(COMPLEX)  ; Should be 20
+    print(MAX_VAL)  ; Should be 42
+    print(NESTED)   ; Should be factorial(8) = 40320
 }

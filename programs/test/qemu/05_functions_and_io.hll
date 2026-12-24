@@ -67,6 +67,7 @@ power: (base: i32, exp: i32) -> i32 {
 }
 
 ; --- I/O helper: emit one character ---
+
 emit: (c: i32) -> i32 {
     console.putchar(c)
     return 0
@@ -74,22 +75,22 @@ emit: (c: i32) -> i32 {
 
 main: () -> i32 {
     ; --- factorial ---
-    if factorial(0)  !=   1 { return 1 }
-    if factorial(1)  !=   1 { return 2 }
-    if factorial(5)  != 120 { return 3 }
-    if factorial(7)  != 5040 { return 4 }
+    if factorial(0) != 1 { return 1 }
+    if factorial(1) != 1 { return 2 }
+    if factorial(5) != 120 { return 3 }
+    if factorial(7) != 5040 { return 4 }
 
     ; --- fibonacci ---
-    if fibonacci(0)  !=   0 { return 5 }
-    if fibonacci(1)  !=   1 { return 6 }
-    if fibonacci(10) !=  55 { return 7 }
+    if fibonacci(0) != 0 { return 5 }
+    if fibonacci(1) != 1 { return 6 }
+    if fibonacci(10) != 55 { return 7 }
     if fibonacci(15) != 610 { return 8 }
 
     ; --- is_prime ---
-    if is_prime(1)  == true  { return 9 }
-    if is_prime(2)  == false { return 10 }
+    if is_prime(1) == true { return 9 }
+    if is_prime(2) == false { return 10 }
     if is_prime(17) == false { return 11 }
-    if is_prime(18) == true  { return 12 }
+    if is_prime(18) == true { return 12 }
 
     ; --- count_primes_up_to ---
     ; primes <= 20: 2,3,5,7,11,13,17,19 -> 8 primes
@@ -101,9 +102,9 @@ main: () -> i32 {
     if cp2 != 15 { return 14 }
 
     ; --- power ---
-    if power(2, 0)  !=   1 { return 15 }
+    if power(2, 0) != 1 { return 15 }
     if power(2, 10) != 1024 { return 16 }
-    if power(3, 5)  != 243  { return 17 }
+    if power(3, 5) != 243 { return 17 }
 
     ; --- function composition: fib(count_primes_up_to(10)) ---
     ; primes <= 10: 2,3,5,7 -> 4. fib(4) = 3.
@@ -113,11 +114,11 @@ main: () -> i32 {
     if composed != 3 { return 19 }
 
     ; --- all checks passed: write "PASS\n" to stdout ---
-    emit(80)   ; P
-    emit(65)   ; A
-    emit(83)   ; S
-    emit(83)   ; S
-    emit(10)   ; newline
+    emit(80)  ; P
+    emit(65)  ; A
+    emit(83)  ; S
+    emit(83)  ; S
+    emit(10)  ; newline
 
     return 0
 }

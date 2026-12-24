@@ -1,4 +1,5 @@
 ; Shared assembler record layouts.
+
 enum Section {
     TextSection
     DataSection

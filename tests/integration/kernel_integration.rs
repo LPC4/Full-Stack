@@ -1376,7 +1376,7 @@ fn editor_waits_while_idle_for_input() {
     for b in "p\nq\nexit\n".bytes() {
         vm.push_uart_rx(b);
     }
-    let (_, uart2) = run_until(&mut vm, 60_000_000, |u| u.contains("li t0, 3"));
+    let (_, uart2) = run_until(&mut vm, 60_000_000, |u| u.contains("li   t0, 3"));
     let uart = format!("{uart1}{uart2}");
 
     assert!(!uart.contains("PANIC!"), "kernel panicked; uart={uart:?}");
@@ -1385,7 +1385,7 @@ fn editor_waits_while_idle_for_input() {
         "editor faulted after idling/preemption; uart={uart:?}"
     );
     assert!(
-        uart.contains("li t0, 3"),
+        uart.contains("li   t0, 3"),
         "editor did not print the file after input arrived; uart={uart:?}"
     );
 }

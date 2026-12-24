@@ -1,15 +1,17 @@
 ; ed-style line editor, launched by `edit <file>`.
+
 console := import("console")
-sys := import("sys")
-cstr := import("cstr")
-text := import("../../lib/text.hll")
-ascii := import("ascii")
+sys     := import("sys")
+cstr    := import("cstr")
+text    := import("../../lib/text.hll")
+ascii   := import("ascii")
 runtime := import("runtime")
 
 const MAXLINES = 200
-const LINEW = 128
+const LINEW    = 128
 
 ; --- Buffer state ---
+
 lines: u8* = null
 scratch: u8* = null
 nlines: i64 = 0
@@ -429,7 +431,7 @@ ed_help: () {
 main: () -> i32 {
     lines = new(u8, MAXLINES * LINEW)
     scratch = new(u8, MAXLINES * LINEW)
-    if lines == null or scratch == null {
+    if lines == null || scratch == null {
         console.writeln("edit: out of memory".ptr)
         return 1
     }
@@ -466,7 +468,7 @@ main: () -> i32 {
                 'w' -> { ed_write(path) }
                 'q' -> { sys.exit(0) }
                 'h' -> { ed_help() }
-                _   -> { console.writeln("edit: unknown command (h for help)".ptr) }
+                _ -> { console.writeln("edit: unknown command (h for help)".ptr) }
             }
         }
     }

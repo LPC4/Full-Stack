@@ -29,10 +29,10 @@ sum_to: (n: i32) -> i32 {
 
 main: () -> i32 {
     ; --- if/else chain via helper ---
-    category: i32 = categorise(15)   ; expects 3
+    category: i32 = categorise(15)  ; expects 3
 
     ; --- while accumulation ---
-    sum: i32 = sum_to(10)             ; expects 55
+    sum: i32 = sum_to(10)  ; expects 55
 
     ; --- break: stop when counter reaches 7 ---
     break_val: i32 = 0
@@ -67,14 +67,14 @@ main: () -> i32 {
     }
 
     ; --- validate each sub-result before combining ---
-    if category  !=  3 { return 201 }
-    if sum       != 55 { return 202 }
-    if break_val !=  7 { return 203 }
-    if evens     != 10 { return 204 }
+    if category != 3 { return 201 }
+    if sum != 55 { return 202 }
+    if break_val != 7 { return 203 }
+    if evens != 10 { return 204 }
     if inner_sum != 25 { return 205 }
 
     ; --- inline boolean logic check ---
-    flag: bool = category == 3 and sum == 55
+    flag: bool = category == 3 && sum == 55
     if flag == false { return 206 }
 
     return category + sum + break_val + evens + inner_sum

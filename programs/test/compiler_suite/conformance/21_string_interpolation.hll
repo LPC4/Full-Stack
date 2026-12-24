@@ -1,5 +1,5 @@
 console := import("console")
-fmt := import("format")
+fmt     := import("format")
 
 main: () -> i32 {
     buffer: u8[32] = []

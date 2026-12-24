@@ -15,5 +15,3 @@ main: () -> i32 {
     }
     return c
 }
-
-

@@ -408,7 +408,7 @@ pub fn run_code(lang: &str, source: &str, max_steps: u32, bare: bool) -> JsValue
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn highlight_html(lang: &str, source: &str) -> String {
-    fs_utils::syntax_highlight::html::highlight_html(lang, source)
+    syntax_highlight::html::highlight_html(lang, source)
 }
 
 #[cfg(test)]
