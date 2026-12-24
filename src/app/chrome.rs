@@ -5,35 +5,50 @@ use egui::{Align2, FontId, Sense, pos2, vec2};
 
 pub(super) fn centered_hint(ui: &mut egui::Ui, text: &str) {
     ui.centered_and_justified(|ui| {
-        ui.label(theme::mono(
-            text,
-            metrics::LABEL_TEXT_SIZE,
-            theme::TEXT_FAINT,
-        ));
+        ui.label(theme::ui(text, theme::TEXT_DIM));
     });
 }
 
+// Shares the tab strip's height so headers line up across the window.
 pub(super) fn panel_header(ui: &mut egui::Ui, title: &str) {
-    // Reserved now, sized once the row's height is known. The strip is chrome tier so
-    // it lines up with the editor and terminal tab strips across the top of the app.
-    let band = ui.painter().add(egui::Shape::Noop);
-    let band_top = ui.cursor().top();
-
-    ui.add_space(metrics::PANEL_HEADER_PAD_Y);
-    ui.horizontal(|ui| {
-        ui.add_space(metrics::PANEL_INSET_X);
-        ui.label(theme::label(title));
-    });
-    ui.add_space(metrics::PANEL_HEADER_PAD_Y);
-
-    let strip = egui::Rect::from_min_max(
-        pos2(ui.max_rect().left(), band_top),
-        pos2(ui.max_rect().right(), ui.cursor().top()),
+    let (rect, resp) = ui.allocate_exact_size(
+        vec2(ui.available_width(), metrics::TAB_STRIP_HEIGHT),
+        Sense::hover(),
     );
-    ui.painter()
-        .set(band, egui::Shape::rect_filled(strip, 0.0, theme::CHROME));
-    hairline(ui);
-    ui.add_space(metrics::SECTION_GAP);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, title));
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, theme::CHROME);
+    painter.text(
+        pos2(rect.left() + metrics::PANEL_INSET_X, rect.center().y),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(theme::UI_TEXT_SIZE),
+        theme::TEXT_STRONG,
+    );
+    painter.hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        egui::Stroke::new(1.0, theme::HAIRLINE),
+    );
+}
+
+pub(super) fn combo_caret(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    visuals: &egui::style::WidgetVisuals,
+    _open: bool,
+) {
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        theme::icons::CARET_DOWN,
+        FontId::proportional(theme::UI_TEXT_SIZE),
+        visuals.fg_stroke.color,
+    );
+}
+
+pub(super) fn text_button(ui: &mut egui::Ui, label: &str, color: egui::Color32) -> egui::Response {
+    ui.add(egui::Button::new(theme::ui(label, color)))
 }
 
 // Left inset keeps body text aligned with the header while row fills span the column.
@@ -76,7 +91,7 @@ pub(super) fn section_eyebrow(ui: &mut egui::Ui, title: &str) {
 }
 
 pub(super) fn segmented(ui: &mut egui::Ui, options: &[&str], selected: usize) -> Option<usize> {
-    let font = FontId::monospace(metrics::STATUS_TEXT_SIZE);
+    let font = FontId::proportional(theme::UI_TEXT_SIZE);
     let seg_w = options
         .iter()
         .map(|label| {
@@ -89,13 +104,20 @@ pub(super) fn segmented(ui: &mut egui::Ui, options: &[&str], selected: usize) ->
     let size = vec2(seg_w * options.len() as f32, metrics::SEGMENT_HEIGHT);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect);
+    painter.rect(
+        rect,
+        theme::RADIUS,
+        theme::BEZEL,
+        egui::Stroke::new(1.0, theme::HAIRLINE),
+        egui::StrokeKind::Inside,
+    );
     for (i, label) in options.iter().enumerate() {
         let seg = egui::Rect::from_min_size(
             pos2(rect.left() + i as f32 * seg_w, rect.top()),
             vec2(seg_w, rect.height()),
         );
         if i == selected {
-            painter.rect_filled(seg, 0.0, theme::SURFACE);
+            painter.rect_filled(seg.shrink(2.0), theme::RADIUS - 1, theme::SURFACE_ALT);
         }
         painter.text(
             seg.center(),
@@ -103,27 +125,12 @@ pub(super) fn segmented(ui: &mut egui::Ui, options: &[&str], selected: usize) ->
             *label,
             font.clone(),
             if i == selected {
-                theme::ELECTRIC
+                theme::TEXT_STRONG
             } else {
-                theme::TEXT_FAINT
+                theme::TEXT_DIM
             },
         );
-        if i > 0 {
-            painter.line_segment(
-                [
-                    pos2(seg.left(), rect.top()),
-                    pos2(seg.left(), rect.bottom()),
-                ],
-                egui::Stroke::new(1.0, theme::HAIRLINE),
-            );
-        }
     }
-    painter.rect_stroke(
-        rect,
-        egui::CornerRadius::ZERO,
-        egui::Stroke::new(1.0, theme::HAIRLINE),
-        egui::StrokeKind::Inside,
-    );
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -161,7 +168,7 @@ pub(super) fn action_row(ui: &mut egui::Ui, actions: &[(&str, ActionTone)]) -> O
         let painter = ui.painter_at(rect);
         painter.rect_filled(
             rect,
-            0.0,
+            theme::RADIUS,
             if resp.hovered() {
                 theme::SURFACE_ALT
             } else {
@@ -174,7 +181,7 @@ pub(super) fn action_row(ui: &mut egui::Ui, actions: &[(&str, ActionTone)]) -> O
         };
         painter.rect_stroke(
             rect,
-            egui::CornerRadius::ZERO,
+            theme::RADIUS,
             egui::Stroke::new(1.0, border),
             egui::StrokeKind::Inside,
         );
@@ -182,7 +189,7 @@ pub(super) fn action_row(ui: &mut egui::Ui, actions: &[(&str, ActionTone)]) -> O
             rect.center(),
             Align2::CENTER_CENTER,
             *label,
-            FontId::monospace(metrics::STATUS_TEXT_SIZE),
+            FontId::proportional(theme::UI_TEXT_SIZE),
             text,
         );
         if resp.hovered() {
@@ -196,7 +203,7 @@ pub(super) fn action_row(ui: &mut egui::Ui, actions: &[(&str, ActionTone)]) -> O
 }
 
 pub(super) fn view_tab(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
-    let font = FontId::monospace(metrics::STATUS_TEXT_SIZE);
+    let font = FontId::proportional(theme::UI_TEXT_SIZE);
     let galley = ui.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font.clone(), theme::TEXT));
     let size = vec2(
         galley.size().x + 2.0 * metrics::TAB_PAD_X,
@@ -205,25 +212,29 @@ pub(super) fn view_tab(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Re
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let painter = ui.painter_at(rect);
     if active {
-        painter.rect_filled(rect, 0.0, theme::SURFACE);
+        painter.rect_filled(rect, theme::RADIUS, theme::SURFACE_ALT);
     } else if resp.hovered() {
-        painter.rect_filled(rect, 0.0, theme::SURFACE_ALT);
+        painter.rect_filled(rect, theme::RADIUS, theme::SURFACE);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let color = if active {
-        theme::TEXT
+        theme::TEXT_STRONG
     } else if resp.hovered() {
-        theme::TEXT_DIM
+        theme::TEXT
     } else {
-        theme::TEXT_FAINT
+        theme::TEXT_DIM
     };
     painter.text(rect.center(), Align2::CENTER_CENTER, label, font, color);
-    if active {
-        let underline = egui::Rect::from_min_max(
-            pos2(rect.left(), rect.bottom() - metrics::TAB_ACCENT_HEIGHT),
-            rect.right_bottom(),
+    if resp.has_focus() {
+        painter.rect_stroke(
+            rect,
+            theme::RADIUS,
+            ui.visuals().selection.stroke,
+            egui::StrokeKind::Inside,
         );
-        painter.rect_filled(underline, 0.0, theme::ELECTRIC);
     }
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label)
+    });
     resp
 }

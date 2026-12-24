@@ -15,6 +15,7 @@ use workspace::{demo_workspace_dir, reopen_last_workspace};
 mod activity_rail;
 mod chrome;
 mod debug_view;
+mod debug_workspace;
 mod diagnostics;
 mod editor;
 mod editor_tabs;
@@ -91,6 +92,7 @@ struct BuildTarget {
 }
 
 struct ShellLayout {
+    compact_tool_open: bool,
     tool_window_width: f32,
     tool_window_drag_start: Option<f32>,
 }
@@ -98,6 +100,7 @@ struct ShellLayout {
 impl Default for ShellLayout {
     fn default() -> Self {
         Self {
+            compact_tool_open: false,
             tool_window_width: metrics::TOOL_WINDOW_DEFAULT,
             tool_window_drag_start: None,
         }
@@ -160,14 +163,14 @@ pub struct FullStackApp {
     pub(super) pending_close: Option<VPath>,
     pub(super) cursor_pos: Option<(usize, usize)>,
     main_surface: MainSurface,
-    pub(super) debug_view: debug_view::DebugView,
+    debug_workspace: debug_workspace::Workspace,
     debugger_open: bool,
     pub(super) session_tab_label: Option<String>,
     pub(super) memory_view: debug_view::MemoryViewState,
     // Sticky across stretches of pc with no line info, so a line stays highlighted.
     pub(super) code_follow: Option<(String, u32)>,
     // Last auto-scroll target, so follow-pc does not fight a manual scroll every frame.
-    pub(super) code_follow_scrolled: Option<(String, u32)>,
+    pub(super) code_follow_scrolled: Option<(String, u32, egui::Vec2)>,
     launch_mode: LaunchMode,
     pub(super) step_count: u64,
     step_unit: machine_dock::StepUnit,
@@ -208,6 +211,9 @@ impl FullStackApp {
             .and_then(|location| location.preset.memory_workspace().ok())
             .unwrap_or_else(|| open_startup_workspace(&settings));
         let mut app = Self::with_workspace(workspace, settings);
+        if let Some(storage) = cc.storage {
+            app.debug_workspace.load(storage);
+        }
         if let Some(reference) = startup.document {
             app.open_repository_reference(reference, startup.status);
         } else if startup.status.is_some() {
@@ -252,7 +258,7 @@ impl FullStackApp {
             pending_close: None,
             cursor_pos: None,
             main_surface: MainSurface::Document,
-            debug_view: debug_view::DebugView::Disasm,
+            debug_workspace: debug_workspace::Workspace::default(),
             debugger_open: false,
             session_tab_label: None,
             memory_view: debug_view::MemoryViewState::default(),
@@ -352,26 +358,40 @@ impl FullStackApp {
         }
     }
 
-    fn body(&mut self, ui: &mut egui::Ui, build_glow_t: Option<f32>) {
+    fn body(&mut self, ui: &mut egui::Ui, build_glow_t: Option<f32>, stacked: bool) {
         self.refresh_build_target();
         self.ensure_layer_visible();
         let rect = ui.available_rect_before_wrap();
         ui.expand_to_include_rect(rect);
 
-        let show_spine = !self.settings_open && self.visible_layers().is_some();
+        if self.settings_open {
+            self.settings_page(ui);
+            return;
+        }
+        let debugging = self.debugger_focused();
+        if debugging && self.tool == Tool::Inspect {
+            self.editor(ui);
+            return;
+        }
+        if stacked && self.layout.compact_tool_open {
+            self.tool_window(ui);
+            return;
+        }
+        let show_spine = !debugging && self.visible_layers().is_some();
         let spine_width = if show_spine { spine::width() } else { 0.0 };
-        let max_width = metrics::TOOL_WINDOW_MAX
-            .min((rect.width() - spine_width - metrics::EDITOR_MIN).max(0.0));
-        let max_width = max_width.max(metrics::TOOL_WINDOW_MIN.min(rect.width()));
-        self.layout.tool_window_width = self
-            .layout
-            .tool_window_width
-            .clamp(metrics::TOOL_WINDOW_MIN.min(max_width), max_width);
+        let tools = !stacked;
+        let max_width = (rect.width() - spine_width - metrics::EDITOR_MIN)
+            .clamp(metrics::TOOL_WINDOW_MIN, metrics::TOOL_WINDOW_MAX);
+        let tool_width = if tools {
+            self.layout
+                .tool_window_width
+                .clamp(metrics::TOOL_WINDOW_MIN, max_width)
+        } else {
+            0.0
+        };
 
-        let tool_rect = egui::Rect::from_min_size(
-            rect.left_top(),
-            egui::vec2(self.layout.tool_window_width, rect.height()),
-        );
+        let tool_rect =
+            egui::Rect::from_min_size(rect.left_top(), egui::vec2(tool_width, rect.height()));
         let spine_rect = egui::Rect::from_min_size(
             egui::pos2(tool_rect.right(), rect.top()),
             egui::vec2(spine_width, rect.height()),
@@ -381,14 +401,16 @@ impl FullStackApp {
             rect.right_bottom(),
         );
 
-        ui.scope_builder(
-            egui::UiBuilder::new()
-                .id_salt("tool_window")
-                .max_rect(tool_rect),
-            |ui| {
-                self.tool_window(ui);
-            },
-        );
+        if tools {
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .id_salt("tool_window")
+                    .max_rect(tool_rect),
+                |ui| {
+                    self.tool_window(ui);
+                },
+            );
+        }
         if show_spine {
             ui.scope_builder(
                 egui::UiBuilder::new()
@@ -411,7 +433,9 @@ impl FullStackApp {
         // Dividers span the working area (under the top bar to the status bar); the
         // zero-margin central frame lets them meet egui's panel separators cleanly.
         let sep_top = rect.top();
-        self.resize_tool_window(ui, tool_rect, max_width, sep_top);
+        if tools {
+            self.resize_tool_window(ui, tool_rect, max_width, sep_top);
+        }
         if show_spine {
             draw_separator(ui, spine_rect.right(), sep_top, spine_rect.bottom(), false);
         }
@@ -439,7 +463,7 @@ impl FullStackApp {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
         if response.drag_started() {
-            self.layout.tool_window_drag_start = Some(self.layout.tool_window_width);
+            self.layout.tool_window_drag_start = Some(rect.width());
         }
         if response.dragged() {
             let start = self
@@ -468,13 +492,12 @@ impl FullStackApp {
 impl eframe::App for FullStackApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, settings::APP_KEY, &self.settings);
+        self.debug_workspace.save(storage);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let now = ui.input(|i| i.time);
         self.drive_live_machine(ui.ctx());
-        self.refresh_inspect_cache(now);
-        self.refresh_cache_grid(now);
         self.poll_idle_check(ui.ctx(), now);
         self.handle_shortcuts(ui, now);
         let build_glow_t = self.build_glow_t(now);
@@ -499,35 +522,36 @@ impl eframe::App for FullStackApp {
             .frame(chrome_band)
             .show(ui, |ui| self.status_bar(ui));
 
+        let stacked = ui.available_width() < metrics::STACKED_HEADER_WIDTH;
+        let header_band = chrome_band.fill(theme::CANVAS);
         egui::Panel::top("top_bar")
             .resizable(false)
-            .exact_size(
-                metrics::TOP_BAR_HEIGHT
-                    * if ui.available_width() < metrics::STACKED_HEADER_WIDTH {
-                        2.0
-                    } else {
-                        1.0
-                    },
-            )
-            .frame(chrome_band)
-            .show(ui, |ui| self.top_bar(ui, now));
+            .exact_size(metrics::TOP_BAR_HEIGHT * if stacked { 2.0 } else { 1.0 })
+            .frame(header_band)
+            .show(ui, |ui| self.top_bar(ui, now, stacked));
 
         egui::Panel::left("activity_rail")
             .resizable(false)
             .exact_size(metrics::ACTIVITY_RAIL_WIDTH)
             .frame(rail_band)
-            .show(ui, |ui| self.activity_rail(ui));
+            .show(ui, |ui| self.activity_rail(ui, stacked));
 
-        if self.debugger_dock_visible() {
+        let dock_space =
+            ui.available_width() - metrics::TOOL_WINDOW_MIN - spine::width() - metrics::EDITOR_MIN;
+        if dock_space >= metrics::MACHINE_DOCK_MIN
+            && !self.settings_open
+            && !self.debugger_focused()
+            && self.debugger_dock_visible()
+        {
             egui::Panel::right("machine_dock")
                 .resizable(true)
                 .default_size(metrics::MACHINE_DOCK_DEFAULT)
-                .size_range(metrics::MACHINE_DOCK_MIN..=metrics::MACHINE_DOCK_MAX)
+                .size_range(metrics::MACHINE_DOCK_MIN..=metrics::MACHINE_DOCK_MAX.min(dock_space))
                 .frame(well_band)
                 .show(ui, |ui| self.machine_dock(ui));
         }
 
-        if self.terminal_open {
+        if self.terminal_open && !self.debugger_focused() && !self.settings_open {
             let terminal_max = ui.available_height().max(metrics::TERMINAL_MIN_HEIGHT);
             egui::Panel::bottom("terminal")
                 .resizable(true)
@@ -539,11 +563,13 @@ impl eframe::App for FullStackApp {
 
         egui::CentralPanel::default()
             .frame(canvas_band)
-            .show(ui, |ui| self.body(ui, build_glow_t));
+            .show(ui, |ui| self.body(ui, build_glow_t, stacked));
 
         self.quick_open_overlay(ui.ctx());
         self.explorer_confirm_overlay(ui.ctx());
-        self.framebuffer_window(ui.ctx());
+        if !self.settings_open {
+            self.framebuffer_window(ui.ctx());
+        }
         self.confirm_config_switch(ui.ctx());
     }
 }

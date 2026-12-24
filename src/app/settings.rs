@@ -107,7 +107,28 @@ impl AppSettings {
 
 impl FullStackApp {
     pub(super) fn settings_page(&mut self, ui: &mut egui::Ui) {
-        chrome::panel_header(ui, "Settings");
+        ui.add_space(metrics::SECTION_GAP);
+        ui.horizontal(|ui| {
+            ui.set_height(metrics::ACTION_BUTTON_HEIGHT);
+            ui.add_space(metrics::PANEL_INSET_X);
+            ui.label(
+                egui::RichText::new("Settings")
+                    .size(16.0)
+                    .color(theme::TEXT_STRONG)
+                    .variation(b"wght", 600.0),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(metrics::PANEL_INSET_X);
+                if ui
+                    .button("Done")
+                    .on_hover_text("Close settings (Esc)")
+                    .clicked()
+                {
+                    self.settings_open = false;
+                }
+            });
+        });
+        chrome::hairline(ui);
         let mut s = self.settings.clone();
         let defaults = AppSettings::default();
         egui::ScrollArea::vertical()
@@ -285,9 +306,16 @@ const SHORTCUTS: &[(&str, &str)] = &[
 
 const SECTION_TOP_GAP: f32 = 22.0;
 
+fn section_heading(title: &str) -> egui::RichText {
+    egui::RichText::new(title)
+        .size(14.0)
+        .color(theme::TEXT_STRONG)
+        .variation(b"wght", 600.0)
+}
+
 fn section_reference(ui: &mut egui::Ui, title: &str) {
     ui.add_space(SECTION_TOP_GAP);
-    ui.label(theme::label(title));
+    ui.label(section_heading(title));
     ui.add_space(metrics::SECTION_GAP - 2.0);
     chrome::hairline_soft(ui);
 }
@@ -297,11 +325,7 @@ fn shortcut_row(ui: &mut egui::Ui, keys: &str, desc: &str) {
     ui.horizontal(|ui| {
         ui.label(theme::mono(keys, metrics::LABEL_TEXT_SIZE, theme::TEXT));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(theme::mono(
-                desc,
-                metrics::STATUS_TEXT_SIZE,
-                theme::TEXT_DIM,
-            ));
+            ui.label(theme::ui(desc, theme::TEXT_DIM));
         });
     });
 }
@@ -310,17 +334,10 @@ fn section_title(ui: &mut egui::Ui, title: &str) -> bool {
     ui.add_space(SECTION_TOP_GAP);
     let mut reset = false;
     ui.horizontal(|ui| {
-        ui.label(theme::label(title));
+        ui.label(section_heading(title));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .add(
-                    egui::Button::new(theme::mono(
-                        "reset",
-                        metrics::STATUS_TEXT_SIZE,
-                        theme::TEXT_FAINT,
-                    ))
-                    .frame(false),
-                )
+                .add(egui::Button::new(theme::ui("Reset", theme::TEXT_DIM)).frame(false))
                 .on_hover_text("restore this section to defaults")
                 .clicked()
             {
@@ -335,22 +352,28 @@ fn section_title(ui: &mut egui::Ui, title: &str) -> bool {
 
 fn setting_row(ui: &mut egui::Ui, label: &str, hint: &str, control: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(metrics::DOCK_SECTION_GAP);
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.label(theme::mono(label, metrics::LABEL_TEXT_SIZE, theme::TEXT));
-            ui.label(theme::mono(
-                hint,
-                metrics::STATUS_TEXT_SIZE,
-                theme::TEXT_FAINT,
-            ));
+    let stacked = ui.available_width() < 440.0;
+    let labels = |ui: &mut egui::Ui| {
+        ui.label(egui::RichText::new(label).size(13.0).color(theme::TEXT));
+        ui.label(egui::RichText::new(hint).size(12.0).color(theme::TEXT_DIM));
+    };
+    if stacked {
+        labels(ui);
+        ui.horizontal(control);
+    } else {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_max_width(ui.available_width() - 144.0);
+                labels(ui);
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
-    });
+    }
 }
 
 fn toggle_row(ui: &mut egui::Ui, label: &str, hint: &str, value: &mut bool) {
     setting_row(ui, label, hint, |ui| {
-        if chrome::segmented(ui, &["off", "on"], usize::from(*value)).is_some() {
+        if chrome::segmented(ui, &["Off", "On"], usize::from(*value)).is_some() {
             *value = !*value;
         }
     });

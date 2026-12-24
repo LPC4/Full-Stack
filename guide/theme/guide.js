@@ -668,9 +668,39 @@
       });
   }
 
+  // Named tabs let the header return to the IDE that is already open, session intact.
+  window.name = "full-stack-guide";
+
+  function switchToTab(name, url) {
+    var tab = window.open("", name);
+    if (!tab) return false;
+    var open = false;
+    try {
+      open = tab.location.origin === window.location.origin && tab.location.href !== "about:blank";
+    } catch (e) {
+      /* The reader took that tab to another site. */
+    }
+    if (!open) tab.location.href = url;
+    tab.focus();
+    return true;
+  }
+
   document.addEventListener("click", function (event) {
     var link = event.target.closest && event.target.closest("a");
     if (!link) return;
+
+    var plain = event.button === 0 &&
+      !(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey);
+    if (plain && link.matches(".topbar .ide") && switchToTab("full-stack-ide", link.href)) {
+      event.preventDefault();
+      return;
+    }
+    // Keep the opener for a lesson, so the IDE's Guide link finds this page again.
+    if (plain && link.matches(".source-link") &&
+        new URL(link.href).origin === window.location.origin && window.open(link.href, "_blank")) {
+      event.preventDefault();
+      return;
+    }
 
     var selection = window.getSelection();
     if (link.closest(".pagenav") && selection && !selection.isCollapsed) {

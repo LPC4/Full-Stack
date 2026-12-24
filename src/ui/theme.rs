@@ -14,8 +14,9 @@ mod palette {
 }
 
 pub use palette::{
-    ACCENT, BEZEL, BORDER, BORDER_MUTED, CANVAS, CHROME, DANGER, SCROLL_HOVER, SELECTION, SURFACE,
-    SURFACE_HOVER, TEXT, TEXT_FAINT, TEXT_MUTED, TEXT_STRONG, WARNING,
+    ACCENT, ACCENT_FILL, ACCENT_FILL_HOVER, BEZEL, BORDER, BORDER_MUTED, CANVAS, CHROME, DANGER,
+    SCROLL_HOVER, SELECTION, SURFACE, SURFACE_HOVER, TEXT, TEXT_FAINT, TEXT_MUTED, TEXT_STRONG,
+    WARNING,
 };
 
 pub const WELL: Color32 = CHROME;
@@ -31,25 +32,31 @@ pub const FIND_MATCH_CURRENT: Color32 = Color32::from_rgba_premultiplied(0x4C, 0
 pub const DANGER_WASH: Color32 = Color32::from_rgba_premultiplied(0x2F, 0x0F, 0x0E, 0x30);
 pub const WARNING_WASH: Color32 = Color32::from_rgba_premultiplied(0x28, 0x1D, 0x06, 0x30);
 
-/// Apply the instrument theme: fonts, dark base, hairline strokes, sharp corners,
-/// tight spacing. Call once after the egui context exists.
+/// Corner radius for controls, shared with the Guide. Panes stay square.
+pub const RADIUS: u8 = 4;
+pub const UI_TEXT_SIZE: f32 = 13.0;
+
+/// Apply the instrument theme: fonts, dark base, quiet controls, tight spacing. Call once after the egui context exists.
 pub fn apply(ctx: &egui::Context) {
     install_fonts(ctx);
     ctx.set_theme(egui::Theme::Dark);
     let mut style = (*ctx.global_style()).clone();
     let v = &mut style.visuals;
     v.dark_mode = true;
-    v.override_text_color = Some(TEXT);
+    // An override would also beat the per-state colors of tabs, menus and buttons.
+    v.override_text_color = None;
     v.weak_text_color = Some(TEXT_DIM);
     v.window_fill = CHROME;
     v.panel_fill = CANVAS;
     v.extreme_bg_color = BEZEL;
-    v.text_edit_bg_color = Some(CANVAS);
+    v.text_edit_bg_color = Some(BEZEL);
     v.faint_bg_color = SURFACE;
     v.code_bg_color = CANVAS;
     v.warn_fg_color = WARNING;
     v.error_fg_color = DANGER;
     v.window_stroke = Stroke::new(1.0, HAIRLINE);
+    v.window_corner_radius = egui::CornerRadius::same(RADIUS + 2);
+    v.menu_corner_radius = egui::CornerRadius::same(RADIUS + 2);
     v.selection.bg_fill = SELECTION;
     v.selection.stroke = Stroke::new(1.0, ELECTRIC);
     v.hyperlink_color = ELECTRIC;
@@ -64,15 +71,17 @@ pub fn apply(ctx: &egui::Context) {
         &mut v.widgets.active,
         &mut v.widgets.open,
     ] {
-        w.corner_radius = egui::CornerRadius::ZERO;
+        w.corner_radius = egui::CornerRadius::same(RADIUS);
         w.bg_stroke = Stroke::new(1.0, HAIRLINE);
         w.fg_stroke = Stroke::new(1.0, TEXT);
     }
     v.widgets.noninteractive.bg_fill = CHROME;
     v.widgets.noninteractive.weak_bg_fill = CHROME;
-    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_DIM);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
     v.widgets.inactive.bg_fill = SURFACE;
     v.widgets.inactive.weak_bg_fill = SURFACE;
+    // Matches the button fill, so only recessed fields show an outline at rest.
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, HAIRLINE_SOFT);
     v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
     v.widgets.hovered.bg_fill = SURFACE_ALT;
     v.widgets.hovered.weak_bg_fill = SURFACE_ALT;
@@ -105,8 +114,8 @@ fn install_fonts(ctx: &egui::Context) {
     use egui::{FontData, FontDefinitions, FontFamily};
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
-        "space_grotesk".to_owned(),
-        FontData::from_static(include_bytes!("../../assets/fonts/SpaceGrotesk.ttf")).into(),
+        "inter".to_owned(),
+        FontData::from_static(include_bytes!("../../assets/fonts/Inter.ttf")).into(),
     );
     fonts.font_data.insert(
         "plex_mono".to_owned(),
@@ -116,15 +125,15 @@ fn install_fonts(ctx: &egui::Context) {
         .families
         .entry(FontFamily::Proportional)
         .or_default()
-        .insert(0, "space_grotesk".to_owned());
+        .insert(0, "inter".to_owned());
     fonts
         .families
         .entry(FontFamily::Monospace)
         .or_default()
         .insert(0, "plex_mono".to_owned());
-    // Phosphor Light is the icon face. add_to_fonts wires only Proportional; add
+    // Phosphor Regular matches the weight of Inter's strokes. add_to_fonts wires only Proportional; add
     // Monospace too, since instrument labels (theme::mono) render there.
-    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Light);
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
     fonts
         .families
         .entry(FontFamily::Monospace)
@@ -135,24 +144,42 @@ fn install_fonts(ctx: &egui::Context) {
 
 /// The icon vocabulary, one glyph per verb so every surface draws the same one.
 pub mod icons {
-    pub use egui_phosphor::light::{
+    pub use egui_phosphor::regular::{
         ARROW_ARC_RIGHT as STEP_OVER, ARROW_CLOCKWISE as RESTART, ARROW_LINE_DOWN as STEP_IN,
-        ARROW_LINE_UP as STEP_OUT, BUG as DEBUG, CPU as INSPECT, FOLDER_SIMPLE as FILES,
-        GEAR_SIX as SETTINGS, HAMMER as BUILD, MAGNIFYING_GLASS as SEARCH, PAUSE, PLAY as RUN,
-        STOP, TERMINAL_WINDOW as TERMINAL,
+        ARROW_LINE_UP as STEP_OUT, BUG as DEBUG, CARET_DOWN, CARET_UP, CPU as INSPECT,
+        FOLDER_SIMPLE as FILES, GEAR_SIX as SETTINGS, HAMMER as BUILD, MAGNIFYING_GLASS as SEARCH,
+        PAUSE, PLAY as RUN, STOP, TERMINAL_WINDOW as TERMINAL,
     };
 }
 
-/// A tracked, uppercase instrument label (panel eyebrows, status, rung names).
+/// A quiet section label. The first letter is raised so callers can pass a plain noun.
 pub fn label(text: &str) -> RichText {
-    let spaced: String = text
-        .to_uppercase()
-        .chars()
-        .flat_map(|c| [c, '\u{2009}'])
-        .collect();
-    RichText::new(spaced)
-        .font(FontId::proportional(10.5))
-        .color(TEXT_DIM)
+    ui(sentence(text), TEXT_DIM)
+}
+
+pub fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    let first = chars.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(chars).collect()
+}
+
+/// Interface text: anything that names, explains or is clicked.
+pub fn ui(text: impl Into<String>, color: Color32) -> RichText {
+    RichText::new(text.into())
+        .font(FontId::proportional(UI_TEXT_SIZE))
+        .color(color)
+}
+
+/// A zero-padded hex value whose leading zeros recede. Zero itself keeps its last digit.
+pub fn padded_hex(value: u64, size: f32, color: Color32) -> egui::text::LayoutJob {
+    let text = format!("{value:016x}");
+    let zeros = (value.leading_zeros() / 4).min(15) as usize;
+    let mut job = egui::text::LayoutJob::default();
+    for (part, color) in [(&text[..zeros], TEXT_FAINT), (&text[zeros..], color)] {
+        let format = egui::TextFormat::simple(FontId::monospace(size), color);
+        job.append(part, 0.0, format);
+    }
+    job
 }
 
 /// Monospace code/data text at a given size.
@@ -165,6 +192,21 @@ pub fn mono(text: impl Into<String>, size: f32, color: Color32) -> RichText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padded_hex_splits_leading_zeros_from_significant_digits() {
+        for (value, zeros) in [(0, 15), (0xa, 15), (0x8000_0028, 8), (u64::MAX, 0)] {
+            let job = padded_hex(value, 12.0, TEXT);
+            assert_eq!(job.text, format!("{value:016x}"));
+            let dim: usize = job
+                .sections
+                .iter()
+                .filter(|s| s.format.color == TEXT_FAINT)
+                .map(|s| s.byte_range.end.0 - s.byte_range.start.0)
+                .sum();
+            assert_eq!(dim, zeros);
+        }
+    }
 
     #[test]
     fn apply_selects_the_dark_palette() {

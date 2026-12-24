@@ -131,13 +131,15 @@ where
                 // Paint last frame's bands first, so this frame's text lands on
                 // top of them (egui has no per-shape z within a layer).
                 let dbg_id = ui.make_persistent_id(("dbg_line", &id_salt));
-                paint_debug_band(ui, dbg_id);
+                paint_debug_band(ui, dbg_id, debug.inspecting);
                 let hl_id = ui.make_persistent_id(("cur_line", &id_salt));
                 let show_cursor_band =
                     interactive && show_current_line && debug.current_line.is_none();
                 if show_cursor_band && let Some(band) = ui.data(|d| d.get_temp::<[f32; 4]>(hl_id)) {
-                    let rect =
-                        egui::Rect::from_min_max(pos2(band[2], band[0]), pos2(band[3], band[1]));
+                    let rect = egui::Rect::from_min_max(
+                        pos2(band[2], band[0]),
+                        pos2(band[3].max(ui.clip_rect().right()), band[1]),
+                    );
                     ui.painter().rect_filled(rect, 0.0, theme::CURRENT_LINE);
                     ui.ctx().request_repaint();
                 }
@@ -298,14 +300,24 @@ pub(super) fn hover_diagnostic_spans(
 }
 
 // Painted from coords stashed last frame, so this frame's text lands on top.
-pub(super) fn paint_debug_band(ui: &egui::Ui, dbg_id: egui::Id) {
+fn paint_debug_band(ui: &egui::Ui, dbg_id: egui::Id, inspecting: bool) {
     let Some(band) = ui.data(|d| d.get_temp::<[f32; 4]>(dbg_id)) else {
         return;
     };
-    let rect = egui::Rect::from_min_max(pos2(band[2], band[0]), pos2(band[3], band[1]));
+    // The text rect ends at the longest line; the band should reach the pane edge.
+    let right = band[3].max(ui.clip_rect().right());
+    let rect = egui::Rect::from_min_max(pos2(band[2], band[0]), pos2(right, band[1]));
     ui.painter().rect_filled(rect, 0.0, theme::SURFACE);
     let bar = egui::Rect::from_min_max(rect.left_top(), pos2(band[2] + 2.0, band[1]));
-    ui.painter().rect_filled(bar, 0.0, theme::ELECTRIC);
+    ui.painter().rect_filled(
+        bar,
+        0.0,
+        if inspecting {
+            theme::WARNING
+        } else {
+            theme::ELECTRIC
+        },
+    );
 }
 
 pub(super) fn line_band(
@@ -548,6 +560,7 @@ pub(super) fn gutter(
         if resp.clicked() {
             toggled = Some((line, ui.input(|i| i.modifiers.command)));
         }
+        resp.on_hover_text("Click to toggle a breakpoint. Ctrl+click to run here.");
     }
 
     for (i, mark) in marks.iter().enumerate() {
@@ -575,15 +588,20 @@ pub(super) fn highlighted_layouter(
     diag_spans: Vec<(usize, usize, egui::Color32)>,
 ) -> impl FnMut(&egui::Ui, &dyn egui::TextBuffer, f32) -> std::sync::Arc<egui::Galley> {
     let font = font.clone();
-    move |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
+    move |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _: f32| {
         let mut job = highlighter
             .map(|highlight| highlight(ui.style(), buf.as_str()))
             .unwrap_or_else(|| {
-                LayoutJob::simple(buf.as_str().to_owned(), font.clone(), theme::TEXT, wrap)
+                LayoutJob::simple(
+                    buf.as_str().to_owned(),
+                    font.clone(),
+                    theme::TEXT,
+                    f32::INFINITY,
+                )
             });
         apply_match_backgrounds(&mut job, &find_marks.0, find_marks.1);
         apply_diagnostic_underlines(&mut job, &diag_spans);
-        job.wrap.max_width = wrap;
+        job.wrap.max_width = f32::INFINITY;
         ui.fonts_mut(|f| f.layout_job(job))
     }
 }

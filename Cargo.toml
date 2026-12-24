@@ -49,7 +49,7 @@ serde           = { version = "1.0.219", features = ["derive"] }
 serde_json      = "1.0"
 log             = "0.4.27"
 web-time        = "1.1.0"
-egui-phosphor = { version = "0.13.0", default-features = false, features = ["light"], optional = true }
+egui-phosphor = { version = "0.13.0", default-features = false, features = ["regular"], optional = true }
 
 [dev-dependencies]
 egui_kittest   = { version = "0.35.0", features = ["eframe"] }
@@ -73,6 +73,7 @@ web-sys = { version = "0.3.70", features = [
     "History",
     "HtmlCanvasElement",
     "Location",
+    "Url",
     "UrlSearchParams",
     "Window",
 ] }

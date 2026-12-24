@@ -23,6 +23,16 @@ use split::{Level, Page};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+// The header, palette and faces the Guide has in common with the IDE.
+const SHARED_THEME_FILES: [&str; 6] = [
+    "theme/github-dark.css",
+    "theme/header.css",
+    "assets/fonts/Inter.ttf",
+    "assets/fonts/Inter-Italic.ttf",
+    "assets/fonts/IBMPlexMono-Regular.ttf",
+    "assets/fonts/IBMPlexMono-Medium.ttf",
+];
+
 const USAGE: &str = "usage: full_stack_guide <build|serve> [--root DIR] [--out DIR] [--port N]\n\
                      \x20      [--no-sandbox] [--rebuild-sandbox] [--include-worktree]";
 
@@ -114,6 +124,18 @@ fn copy_figures(from: &Path, to: &Path) -> std::io::Result<usize> {
         }
     }
     Ok(copied)
+}
+
+fn publish_theme(root: &Path, out: &Path) -> Result<usize, String> {
+    let copied =
+        copy_dir(&root.join("theme"), out).map_err(|e| format!("cannot copy theme: {e}"))?;
+    for shared in SHARED_THEME_FILES {
+        let source = root.join("..").join(shared);
+        let name = source.file_name().unwrap_or_default();
+        std::fs::copy(&source, out.join(name))
+            .map_err(|e| format!("cannot copy {}: {e}", source.display()))?;
+    }
+    Ok(copied + SHARED_THEME_FILES.len())
 }
 
 fn publish_icons(repo_root: &Path, output: &Path) -> Result<(), String> {
@@ -277,12 +299,7 @@ fn run() -> Result<(), String> {
         collect_missing_figures(&current.body, &figures, &mut missing_figures);
     }
 
-    let mut theme = copy_dir(&root.join("theme"), &guide_out.join("theme"))
-        .map_err(|e| format!("cannot copy theme: {e}"))?;
-    let shared_theme = root.join("../theme/github-dark.css");
-    std::fs::copy(&shared_theme, guide_out.join("theme/github-dark.css"))
-        .map_err(|e| format!("cannot copy {}: {e}", shared_theme.display()))?;
-    theme += 1;
+    let theme = publish_theme(root, &guide_out.join("theme"))?;
     // Absent when wasm-pack is unavailable or the sandbox was skipped, which is fine.
     let sandbox_files = copy_dir(&root.join("wasm/pkg"), &guide_out.join("sandbox"))
         .map_err(|e| format!("cannot copy sandbox: {e}"))?;

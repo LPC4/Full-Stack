@@ -18,7 +18,7 @@ use eframe::egui;
 use egui::{Align2, FontId, Sense, pos2, vec2};
 use full_stack::compilation_pipeline::TargetMode;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize, Hash)]
 pub(crate) enum InspectorPane {
     Overview,
     Artifacts,
@@ -33,7 +33,7 @@ pub(crate) enum InspectorPane {
 }
 
 impl InspectorPane {
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Overview => "Overview",
             Self::Artifacts => "Artifacts",
@@ -80,6 +80,7 @@ pub(crate) struct InspectorState {
     pub(super) selector_natural: f32,
     pub(super) selector_drag_start: Option<f32>,
     pub(super) cache: Option<InspectCache>,
+    pub(super) fs: Option<kernel::FsCapture>,
     pub(super) pid: Option<u64>,
     pub(super) inode: Option<u64>,
     // Recomputed only while the Caches pane is visible; `get_cache_snapshots` clones every line.
@@ -95,6 +96,7 @@ impl Default for InspectorState {
             selector_natural: f32::INFINITY,
             selector_drag_start: None,
             cache: None,
+            fs: None,
             pid: None,
             inode: None,
             cache_grid: None,
@@ -106,6 +108,7 @@ impl InspectorState {
     // The selected pane and filter survive so the panel does not jump around.
     pub(super) fn clear_session(&mut self) {
         self.cache = None;
+        self.fs = None;
         self.pid = None;
         self.inode = None;
         self.cache_grid = None;
@@ -184,7 +187,27 @@ impl FullStackApp {
         self.inspector.selector_natural = output.content_size.y;
         self.selector_splitter(ui);
 
-        match self.inspector.pane {
+        self.inspector_content(ui, self.inspector.pane);
+        if self.memory_view.reveal_memory {
+            self.focus_debugger();
+            self.route_memory_request(ui.ctx());
+        }
+    }
+
+    pub(super) fn inspector_content(&mut self, ui: &mut egui::Ui, pane: InspectorPane) {
+        let caps = self.inspector_capabilities();
+        if !caps.allows(pane) {
+            chrome::centered_hint(ui, unavailable_hint(pane));
+            return;
+        }
+        match pane {
+            InspectorPane::Processes | InspectorPane::Trace => {
+                self.refresh_inspect_cache(ui.input(|i| i.time));
+            }
+            InspectorPane::Caches => self.refresh_cache_grid(ui.input(|i| i.time)),
+            _ => {}
+        }
+        match pane {
             InspectorPane::Overview => self.overview_pane(ui, caps),
             InspectorPane::Artifacts => self.artifacts_pane(ui),
             InspectorPane::Symbols => self.symbols_pane(ui),
@@ -260,6 +283,16 @@ impl FullStackApp {
     }
 }
 
+fn unavailable_hint(pane: InspectorPane) -> &'static str {
+    match pane {
+        InspectorPane::Processes => "Boot the kernel to see its processes.",
+        InspectorPane::Trace => "Boot the kernel to record system calls.",
+        InspectorPane::GuestFs => "Boot the kernel to browse its files.",
+        InspectorPane::Artifacts | InspectorPane::Symbols => "Build a configuration first.",
+        _ => "Start a session with Run or Debug.",
+    }
+}
+
 fn target_tag(target: TargetMode) -> &'static str {
     match target {
         TargetMode::Hosted => "hosted",
@@ -284,7 +317,7 @@ fn pane_row(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
         pos2(rect.left() + metrics::PANEL_INSET_X, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::monospace(metrics::LABEL_TEXT_SIZE),
+        FontId::proportional(theme::UI_TEXT_SIZE),
         if active { theme::ELECTRIC } else { theme::TEXT },
     );
     resp

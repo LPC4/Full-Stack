@@ -1,7 +1,6 @@
 use super::{FullStackApp, Tool, chrome, metrics};
 use crate::ui::theme;
 use eframe::egui;
-use egui::{FontId, Sense, pos2, vec2};
 use full_stack::build::is_asm_path;
 use full_stack::compilation_pipeline::TargetMode;
 use full_stack::runconfig::{
@@ -64,7 +63,7 @@ impl FullStackApp {
     }
 
     fn run_panel(&mut self, ui: &mut egui::Ui) {
-        chrome::panel_header(ui, "Run");
+        chrome::panel_header(ui, "Run configuration");
         egui::ScrollArea::vertical()
             .id_salt("run_form")
             .show(ui, |ui| self.run_form(ui));
@@ -72,49 +71,22 @@ impl FullStackApp {
 
     fn run_form(&mut self, ui: &mut egui::Ui) {
         let now = ui.input(|i| i.time);
+        ui.spacing_mut().interact_size.y = FIELD_HEIGHT;
+        ui.add_space(metrics::SECTION_GAP);
         // Discover manifests once per frame; both the add combo and the editor read them.
         let manifests = self.discovered_manifests(now);
 
-        let selected = self.selected_config;
-        let mut chosen = None;
-        for (idx, config) in self.configs().iter().enumerate() {
-            if config_row(ui, &config.name, kind_tag(config.kind), idx == selected).clicked() {
-                chosen = Some(idx);
-            }
-        }
-        if self.configs().is_empty() {
-            chrome::indented(ui, |ui| {
-                ui.label(theme::mono(
-                    "No run configs yet. Add one\nfrom a .build manifest below.",
-                    metrics::STATUS_TEXT_SIZE,
-                    theme::TEXT_FAINT,
-                ));
-            });
-        }
-        if let Some(idx) = chosen {
-            self.request_config(idx);
-        }
-
+        chrome::indented(ui, |ui| {
+            self.config_selector(ui, ui.available_width());
+        });
         ui.add_space(metrics::SECTION_GAP);
         if self.machine_alive() {
-            ui.label("Stop the machine to edit run configurations.");
+            chrome::indented(ui, |ui| {
+                ui.label("Stop the machine to edit run configurations.");
+            });
             ui.disable();
         }
         self.add_config_control(ui, &manifests);
-        chrome::indented(ui, |ui| {
-            if ui
-                .add(egui::Button::new(theme::mono(
-                    "+ config from current file",
-                    metrics::STATUS_TEXT_SIZE,
-                    theme::TEXT_DIM,
-                )))
-                .on_hover_text("Write a .build for the active file and add a run config for it")
-                .clicked()
-            {
-                self.add_config_for_active_file();
-            }
-        });
-
         if self.selected_config().is_some() {
             ui.add_space(metrics::SECTION_GAP);
             chrome::hairline(ui);
@@ -127,12 +99,19 @@ impl FullStackApp {
         let mut added = None;
         chrome::indented(ui, |ui| {
             egui::ComboBox::from_id_salt("add_run_config")
-                .selected_text(theme::mono(
-                    "+ add from .build",
-                    metrics::STATUS_TEXT_SIZE,
-                    theme::TEXT_DIM,
-                ))
+                .icon(chrome::combo_caret)
+                .selected_text(theme::ui("Add configuration", theme::TEXT_DIM))
+                .width(ui.available_width())
                 .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(false, "From current file")
+                        .on_hover_text("Use or create a .build for the active file")
+                        .clicked()
+                    {
+                        self.add_config_for_active_file();
+                    }
+                    ui.separator();
+                    ui.label(theme::label("From a .build file"));
                     for path in manifests {
                         let label =
                             theme::mono(path.as_str(), metrics::STATUS_TEXT_SIZE, theme::TEXT);
@@ -251,10 +230,10 @@ impl FullStackApp {
                 config_details(ui, &config, fs, name_conflict);
                 ui.add_space(metrics::SECTION_GAP);
                 ui.horizontal(|ui| {
-                    if editor_button(ui, "duplicate") {
+                    if editor_button(ui, "Duplicate") {
                         duplicate = true;
                     }
-                    if editor_button(ui, "remove config") {
+                    if editor_button(ui, "Remove") {
                         remove = true;
                     }
                 });
@@ -303,62 +282,14 @@ impl FullStackApp {
     }
 }
 
-fn config_row(ui: &mut egui::Ui, name: &str, tag: &str, active: bool) -> egui::Response {
-    let width = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, metrics::ROW_HEIGHT), Sense::click());
-    let painter = ui.painter_at(rect);
-    if active {
-        painter.rect_filled(rect, 0.0, theme::SURFACE);
-        let bar = egui::Rect::from_min_max(rect.left_top(), pos2(rect.left() + 2.0, rect.bottom()));
-        painter.rect_filled(bar, 0.0, theme::ELECTRIC);
-    } else if resp.hovered() {
-        painter.rect_filled(rect, 0.0, theme::SURFACE_ALT);
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let color = if active { theme::ELECTRIC } else { theme::TEXT };
-    let tag_galley = painter.layout_no_wrap(
-        tag.to_owned(),
-        FontId::monospace(metrics::STATUS_TEXT_SIZE),
-        theme::TEXT_FAINT,
-    );
-    // Elide long names so they never run under the right-aligned kind tag.
-    let name_max =
-        (rect.width() - 2.0 * metrics::PANEL_INSET_X - tag_galley.size().x - metrics::SECTION_GAP)
-            .max(0.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        name.to_owned(),
-        FontId::monospace(metrics::LABEL_TEXT_SIZE),
-        color,
-    );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(name_max);
-    let name_galley = painter.layout_job(job);
-    let elided = name_galley.elided;
-    painter.galley(
-        pos2(
-            rect.left() + metrics::PANEL_INSET_X,
-            rect.center().y - name_galley.size().y / 2.0,
-        ),
-        name_galley,
-        color,
-    );
-    painter.galley(
-        pos2(
-            rect.right() - metrics::PANEL_INSET_X - tag_galley.size().x,
-            rect.center().y - tag_galley.size().y / 2.0,
-        ),
-        tag_galley,
-        theme::TEXT_FAINT,
-    );
-    if elided {
-        resp.on_hover_text(theme::mono(name, metrics::STATUS_TEXT_SIZE, theme::TEXT))
-    } else {
-        resp
-    }
-}
+const FIELD_HEIGHT: f32 = 26.0;
 
 fn field_row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
-        ui.label(theme::label(label));
+        ui.horizontal(|ui| {
+            ui.set_width(82.0);
+            ui.label(egui::RichText::new(label).size(13.0).color(theme::TEXT_DIM));
+        });
         add(ui);
     });
 }
@@ -368,20 +299,22 @@ fn config_fields(
     config: &mut full_stack::runconfig::RunConfig,
     manifests: &[VPath],
 ) {
-    field_row(ui, "name", |ui| {
+    field_row(ui, "Name", |ui| {
         // Typing a name overrides the manifest title, so run.toml starts storing it.
         let response = ui.add(
             egui::TextEdit::singleline(&mut config.name)
                 .id_salt("cfg_name")
                 .font(egui::TextStyle::Monospace)
                 .text_color(theme::TEXT)
-                .desired_width(150.0),
+                .min_size(egui::vec2(0.0, FIELD_HEIGHT))
+                .vertical_align(egui::Align::Center)
+                .desired_width(ui.available_width()),
         );
         if response.changed() {
             config.name_from_manifest = false;
         }
     });
-    field_row(ui, "kind", |ui| {
+    field_row(ui, "Kind", |ui| {
         combo(ui, "cfg_kind", kind_tag(config.kind), |ui| {
             for kind in [RunKind::Hosted, RunKind::KernelBoot, RunKind::Freestanding] {
                 if combo_item(ui, kind_tag(kind), config.kind == kind) {
@@ -390,7 +323,7 @@ fn config_fields(
             }
         });
     });
-    field_row(ui, "build", |ui| {
+    field_row(ui, "Build", |ui| {
         combo(ui, "cfg_build", &build_ref_label(config), |ui| {
             for path in manifests {
                 let active = matches!(&config.build, BuildRef::Manifest(p) if p == path);
@@ -400,7 +333,7 @@ fn config_fields(
             }
         });
     });
-    field_row(ui, "present", |ui| {
+    field_row(ui, "Display", |ui| {
         combo(ui, "cfg_present", present_tag(config.run.present), |ui| {
             for mode in [
                 PresentMode::Terminal,
@@ -413,16 +346,18 @@ fn config_fields(
             }
         });
     });
-    field_row(ui, "autorun", |ui| {
+    field_row(ui, "Autorun", |ui| {
         ui.add(
             egui::TextEdit::singleline(&mut config.run.autorun)
                 .id_salt("cfg_autorun")
                 .font(egui::TextStyle::Monospace)
                 .text_color(theme::TEXT)
-                .desired_width(150.0),
+                .min_size(egui::vec2(0.0, FIELD_HEIGHT))
+                .vertical_align(egui::Align::Center)
+                .desired_width(ui.available_width()),
         );
     });
-    field_row(ui, "steps/frame", |ui| {
+    field_row(ui, "Steps/frame", |ui| {
         ui.add(
             egui::DragValue::new(&mut config.run.max_steps_per_frame)
                 .range(1_000..=5_000_000)
@@ -458,7 +393,7 @@ fn mount_editor(
     ui.horizontal(|ui| {
         mount_field(ui, "mount_host", host_buf, "host path");
         mount_field(ui, "mount_guest", guest_buf, "/guest");
-        if editor_button(ui, "add")
+        if editor_button(ui, "Add")
             && !host_buf.trim().is_empty()
             && let Ok(host) = VPath::parse(host_buf.trim())
         {
@@ -485,7 +420,7 @@ fn breakpoints_editor(ui: &mut egui::Ui, config: &mut full_stack::runconfig::Run
             metrics::STATUS_TEXT_SIZE,
             theme::TEXT_DIM,
         ));
-        if editor_button(ui, "clear all") {
+        if editor_button(ui, "Clear all") {
             config.debug.breakpoints.clear();
         }
     });
@@ -499,9 +434,8 @@ fn config_details(
 ) {
     if name_conflict {
         ui.add_space(metrics::SECTION_GAP);
-        ui.label(theme::mono(
-            "another config shares this name",
-            metrics::STATUS_TEXT_SIZE,
+        ui.label(theme::ui(
+            "Another configuration has this name.",
             theme::WARNING,
         ));
     }
@@ -510,7 +444,7 @@ fn config_details(
             RunConfigSeverity::Error => theme::DANGER,
             RunConfigSeverity::Warning => theme::WARNING,
         };
-        ui.label(theme::mono(diag.message, metrics::STATUS_TEXT_SIZE, color));
+        ui.label(theme::ui(diag.message, color));
     }
 }
 
@@ -525,7 +459,9 @@ fn mount_field(ui: &mut egui::Ui, id: &str, buf: &mut String, hint: &str) {
                 metrics::STATUS_TEXT_SIZE,
                 theme::TEXT_FAINT,
             ))
-            .desired_width(96.0),
+            .min_size(egui::vec2(0.0, FIELD_HEIGHT))
+            .vertical_align(egui::Align::Center)
+            .desired_width(92.0),
     );
 }
 
@@ -543,26 +479,23 @@ fn remove_glyph(ui: &mut egui::Ui, kind: &str, i: usize) -> bool {
 }
 
 fn editor_button(ui: &mut egui::Ui, label: &str) -> bool {
-    ui.add(egui::Button::new(theme::mono(
-        label,
-        metrics::STATUS_TEXT_SIZE,
-        theme::TEXT_DIM,
-    )))
-    .clicked()
+    chrome::text_button(ui, label, theme::TEXT).clicked()
 }
 
 fn combo(ui: &mut egui::Ui, id: &str, current: &str, add: impl FnOnce(&mut egui::Ui)) {
     egui::ComboBox::from_id_salt(id)
-        .selected_text(theme::mono(current, metrics::STATUS_TEXT_SIZE, theme::TEXT))
-        .show_ui(ui, add);
+        .icon(chrome::combo_caret)
+        .width(ui.available_width())
+        .truncate()
+        .selected_text(theme::ui(current, theme::TEXT))
+        .show_ui(ui, add)
+        .response
+        .on_hover_text(current);
 }
 
 fn combo_item(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
-    ui.selectable_label(
-        active,
-        theme::mono(label, metrics::STATUS_TEXT_SIZE, theme::TEXT),
-    )
-    .clicked()
+    ui.selectable_label(active, theme::ui(label, theme::TEXT))
+        .clicked()
 }
 
 pub(super) fn kind_tag(kind: RunKind) -> &'static str {

@@ -158,11 +158,7 @@ impl FullStackApp {
                     .id_salt("workspace_search_query")
                     .font(egui::TextStyle::Monospace)
                     .text_color(theme::TEXT)
-                    .hint_text(theme::mono(
-                        "find in workspace",
-                        metrics::LABEL_TEXT_SIZE,
-                        theme::TEXT_FAINT,
-                    ))
+                    .hint_text(theme::ui("Find in workspace", theme::TEXT_FAINT))
                     .desired_width(ui.available_width() - metrics::PANEL_INSET_X - 24.0),
             );
             if edit.changed() {
@@ -182,11 +178,7 @@ impl FullStackApp {
                     ))
                     .frame(false),
                 )
-                .on_hover_text(theme::mono(
-                    "rescan the workspace",
-                    metrics::STATUS_TEXT_SIZE,
-                    theme::TEXT,
-                ))
+                .on_hover_text(theme::ui("Rescan the workspace", theme::TEXT))
                 .clicked()
             {
                 self.search.computed_for = None;

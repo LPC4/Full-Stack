@@ -81,7 +81,7 @@ fn main() {
                 }
                 Err(e) => {
                     loading_text.set_inner_html(
-                        "<p> The app has crashed. See the developer console for details. </p>",
+                        "<p class=\"startup\">The IDE could not start. See the browser console for details.</p>",
                     );
                     panic!("Failed to start eframe: {e:?}");
                 }

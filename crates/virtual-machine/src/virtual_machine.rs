@@ -397,7 +397,17 @@ impl VirtualMachine {
         if mode != 8 {
             return None;
         }
-        debug_walk_sv39(&self.bus, csrs.satp, vaddr)
+        self.debug_translate_sv39((csrs.satp & ((1 << 44) - 1)) << 12, vaddr)
+    }
+
+    /// Walk a physical Sv39 root independently of the active privilege and satp.
+    pub fn debug_translate_sv39(&self, root_pa: u64, vaddr: u64) -> Option<u64> {
+        debug_walk_sv39(&self.bus, root_pa, vaddr)
+    }
+
+    /// Read a physical byte without device side effects, if available.
+    pub fn peek_physical_byte(&self, pa: u64) -> Option<u8> {
+        self.bus.debug_byte(pa)
     }
 
     /// Read `len` bytes of guest memory at virtual `addr` through the current
@@ -510,15 +520,13 @@ impl VirtualMachine {
     }
 }
 
-// Read-only Sv39 walk for the debugger: resolves `vaddr` under the table
-// `satp` points at, ignoring R/W/X/U permissions. `None` when unmapped.
-fn debug_walk_sv39(bus: &SystemBus, satp: u64, vaddr: u64) -> Option<u64> {
-    let upper = vaddr >> 39;
-    if upper != 0 && upper != 0x1FF_FFFF {
-        return None; // Not Sv39-canonical.
+fn debug_walk_sv39(bus: &SystemBus, root_pa: u64, vaddr: u64) -> Option<u64> {
+    let upper = vaddr >> 38;
+    if root_pa >= 1 << 56 || root_pa & 0xfff != 0 || (upper != 0 && upper != 0x3ff_ffff) {
+        return None;
     }
     const PPN_MASK: u64 = (1u64 << 44) - 1;
-    let mut table = (satp & PPN_MASK) << 12;
+    let mut table = root_pa;
     for level in (0..3u64).rev() {
         let shift = 12 + 9 * level;
         let vpn = (vaddr >> shift) & 0x1FF;
@@ -530,6 +538,9 @@ fn debug_walk_sv39(bus: &SystemBus, satp: u64, vaddr: u64) -> Option<u64> {
         let writable = (pte >> 2) & 1 != 0;
         let executable = (pte >> 3) & 1 != 0;
         let ppn = (pte >> 10) & PPN_MASK;
+        if writable && !readable {
+            return None;
+        }
         if readable || executable {
             // Leaf: superpage low PPN bits must be zero; the VA supplies them.
             if ppn & ((1u64 << (9 * level)) - 1) != 0 {
@@ -537,9 +548,6 @@ fn debug_walk_sv39(bus: &SystemBus, satp: u64, vaddr: u64) -> Option<u64> {
             }
             let offset_mask = (1u64 << shift) - 1;
             return Some((ppn << 12) | (vaddr & offset_mask));
-        }
-        if writable {
-            return None; // W without R is reserved for non-leaf entries.
         }
         table = ppn << 12;
     }
@@ -591,19 +599,36 @@ mod tests {
         bus
     }
 
-    fn satp_sv39() -> u64 {
-        (8u64 << 60) | (ROOT_PA >> 12)
+    #[test]
+    fn saved_root_is_independent_of_cpu_and_rejects_invalid_addresses() {
+        let vm = VirtualMachine {
+            cpu: Cpu::new(RAM_BASE, RAM_BASE + 0x10_000),
+            bus: bus_with_table(),
+        };
+        let va = 0x4000_0123;
+        assert_eq!(vm.debug_translate(va), Some(va));
+        assert_eq!(vm.debug_translate_sv39(ROOT_PA, va), Some(FRAME_PA + 0x123));
+        assert_eq!(vm.debug_translate_sv39(ROOT_PA + 1, va), None);
+        assert_eq!(
+            vm.debug_translate_sv39(ROOT_PA, va | (0x1ff_ffff << 39)),
+            None
+        );
+        assert_eq!(vm.debug_translate_sv39(FRAME_PA, va), None);
+        assert!(vm.peek_physical_byte(FRAME_PA).is_some());
+        assert_eq!(vm.peek_physical_byte(crate::bus::KBD_BASE), None);
+        assert_eq!(vm.peek_physical_byte(u64::MAX), None);
+        assert_eq!(vm.debug_translate(va), Some(va));
     }
 
     #[test]
     fn debug_walk_resolves_4k_leaf_and_superpage() {
         let bus = bus_with_table();
         assert_eq!(
-            debug_walk_sv39(&bus, satp_sv39(), 0x4000_0123),
+            debug_walk_sv39(&bus, ROOT_PA, 0x4000_0123),
             Some(FRAME_PA + 0x123)
         );
         assert_eq!(
-            debug_walk_sv39(&bus, satp_sv39(), 0x8000_5678),
+            debug_walk_sv39(&bus, ROOT_PA, 0x8000_5678),
             Some(0x8000_5678),
             "1 GB superpage identity mapping"
         );
@@ -612,11 +637,8 @@ mod tests {
     #[test]
     fn debug_walk_reports_unmapped_and_noncanonical() {
         let bus = bus_with_table();
-        assert_eq!(debug_walk_sv39(&bus, satp_sv39(), 0x4000_2000), None);
-        assert_eq!(
-            debug_walk_sv39(&bus, satp_sv39(), 0x0123_4567_89AB_CDEF),
-            None
-        );
+        assert_eq!(debug_walk_sv39(&bus, ROOT_PA, 0x4000_2000), None);
+        assert_eq!(debug_walk_sv39(&bus, ROOT_PA, 0x0123_4567_89AB_CDEF), None);
     }
 
     #[test]
@@ -628,13 +650,13 @@ mod tests {
         }
         let tail = (0..4)
             .map(|i| {
-                debug_walk_sv39(&bus, satp_sv39(), 0x4000_0FFC + i)
+                debug_walk_sv39(&bus, ROOT_PA, 0x4000_0FFC + i)
                     .map(|pa| bus.peek_bytes_raw(pa, 1)[0])
                     .unwrap_or(0)
             })
             .collect::<Vec<_>>();
         assert_eq!(tail, vec![0xA0, 0xA1, 0xA2, 0xA3]);
-        assert_eq!(debug_walk_sv39(&bus, satp_sv39(), 0x4000_1000), None);
+        assert_eq!(debug_walk_sv39(&bus, ROOT_PA, 0x4000_1000), None);
     }
 
     #[test]

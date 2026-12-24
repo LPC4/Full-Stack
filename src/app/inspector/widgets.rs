@@ -26,6 +26,16 @@ pub(super) fn section_label(ui: &mut egui::Ui, text: &str) {
 
 // Overwide values are left-elided; keeping the tail ends paths well.
 pub(super) fn stat_row(ui: &mut egui::Ui, key: &str, value: &str) {
+    let font = FontId::proportional(theme::UI_TEXT_SIZE);
+    key_value_row(ui, &theme::sentence(key), font, value);
+}
+
+// For keys that are code themselves, such as symbol names.
+pub(super) fn code_row(ui: &mut egui::Ui, key: &str, value: &str) {
+    key_value_row(ui, key, FontId::monospace(metrics::LABEL_TEXT_SIZE), value);
+}
+
+fn key_value_row(ui: &mut egui::Ui, key: &str, key_font: FontId, value: &str) {
     let width = ui.available_width();
     let font = FontId::monospace(metrics::LABEL_TEXT_SIZE);
     let char_w = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
@@ -34,14 +44,14 @@ pub(super) fn stat_row(ui: &mut egui::Ui, key: &str, value: &str) {
     if resp.hovered() {
         painter.rect_filled(rect, 0.0, theme::SURFACE_ALT);
     }
-    painter.text(
+    let key_rect = painter.text(
         pos2(rect.left() + metrics::PANEL_INSET_X, rect.center().y),
         Align2::LEFT_CENTER,
         key,
-        font.clone(),
+        key_font,
         theme::TEXT_DIM,
     );
-    let avail = width - 2.0 * metrics::PANEL_INSET_X - key.chars().count() as f32 * char_w - 12.0;
+    let avail = width - 2.0 * metrics::PANEL_INSET_X - key_rect.width() - 12.0;
     painter.text(
         pos2(rect.right() - metrics::PANEL_INSET_X, rect.center().y),
         Align2::RIGHT_CENTER,

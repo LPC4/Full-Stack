@@ -269,6 +269,34 @@ pub(crate) async fn load() -> StartupReference {
     }
 }
 
+/// Returns to the open Guide tab at the reader's place, or opens one. False when blocked.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn switch_to_guide() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let Ok(Some(tab)) = window.open_with_url_and_target("", "full-stack-guide") else {
+        return false;
+    };
+    let origin = window.location().origin().unwrap_or_default();
+    // Reading another site's location is an error, which also means the Guide is gone.
+    let has_guide = tab
+        .location()
+        .href()
+        .is_ok_and(|href| href.starts_with(&origin));
+    if !has_guide {
+        let guide = window
+            .location()
+            .href()
+            .and_then(|here| web_sys::Url::new_with_base("guide/", &here));
+        let Ok(guide) = guide else { return false };
+        if tab.location().set_href(&guide.href()).is_err() {
+            return false;
+        }
+    }
+    tab.focus().is_ok()
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn replace_address_bar(file: Option<&VPath>, line: Option<usize>) {
     use eframe::wasm_bindgen::JsValue;

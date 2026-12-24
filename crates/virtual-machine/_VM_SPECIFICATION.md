@@ -1133,6 +1133,15 @@ different behavior visible. The disassembly view follows the architectural pc, w
 an instruction retires rather than on every cycle.
 
 
+### 11.5 Debugger memory inspection
+
+The debugger can walk a saved process's aligned physical Sv39 root independently of the
+current privilege and SATP. Inspection skips access permissions and leaves A/D bits,
+TLB state and cache statistics unchanged. Invalid roots, noncanonical addresses, invalid
+PTEs and misaligned superpages yield no translation. Physical byte availability is checked
+separately so unavailable device bytes and holes can be distinguished from actual zeroes.
+Bulk debug reads retain zero filling for unavailable bytes.
+
 ## 12. Testing & Verification
 
 ### 12.1 Unit Tests

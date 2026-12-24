@@ -3,7 +3,7 @@
 
 use super::FullStackApp;
 use super::widgets::{capture_due, human_size, kv_line, mono_row};
-use crate::app::{chrome, metrics};
+use crate::app::{LaunchMode, chrome, metrics};
 use crate::ui::theme;
 use eframe::egui;
 use egui::{Align2, FontId, Sense, pos2, vec2};
@@ -16,8 +16,13 @@ pub(crate) struct InspectCache {
     steps: u64,
     time: f64,
     processes: Vec<os_view::ProcessInfo>,
-    fs_root: Option<fs_view::FsNode>,
     trace: Vec<os_view::TraceEntry>,
+}
+
+pub(in crate::app) struct FsCapture {
+    steps: u64,
+    time: f64,
+    fs_root: Option<fs_view::FsNode>,
 }
 
 impl FullStackApp {
@@ -44,7 +49,6 @@ impl FullStackApp {
                 .os_symbols()
                 .map(|sym| os_view::capture(vm, sym))
                 .unwrap_or_default(),
-            fs_root: live.fs_symbols().and_then(|sym| fs_view::capture(vm, sym)),
             trace: live
                 .os_symbols()
                 .map(|sym| os_view::capture_trace(vm, sym))
@@ -52,16 +56,39 @@ impl FullStackApp {
         });
     }
 
+    pub(in crate::app) fn process_root_valid(&self, pid: u64, root_pa: u64) -> bool {
+        let (Some(cache), Some(live)) = (&self.inspector.cache, &self.live) else {
+            return false;
+        };
+        cache.steps == live.steps
+            && root_pa != 0
+            && cache
+                .processes
+                .iter()
+                .any(|p| p.pid == pid && p.page_root == root_pa && p.role != os_view::Role::Zombie)
+    }
+
     pub(super) fn processes_pane(&mut self, ui: &mut egui::Ui) {
         let Some(cache) = &self.inspector.cache else {
             chrome::centered_hint(ui, "No capture yet.");
             return;
         };
+        if let Some(pid) = self.inspector.pid
+            && !cache.processes.iter().any(|p| p.pid == pid)
+        {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("PID {pid} is no longer listed."));
+                if ui.small_button("Clear").clicked() {
+                    self.inspector.pid = None;
+                }
+            });
+        }
         if cache.processes.is_empty() {
-            chrome::centered_hint(ui, "No live processes.");
+            chrome::centered_hint(ui, "No processes yet. Resume until the kernel creates one.");
             return;
         }
         let mut clicked = None;
+        let mut reveal = None;
         egui::ScrollArea::vertical()
             .id_salt("proc_scroll")
             .show(ui, |ui| {
@@ -72,22 +99,71 @@ impl FullStackApp {
                         clicked = Some(process.pid);
                     }
                     if selected {
-                        self.process_detail(ui, process);
+                        reveal = self.process_detail(ui, process);
                     }
                 }
             });
+        match reveal {
+            Some(ProcessTarget::Pcb(pa)) => self.memory_view.reveal_physical(pa),
+            Some(ProcessTarget::Stack { pid, root, sp }) => {
+                self.memory_view.reveal_process(pid, root, sp);
+            }
+            None => {}
+        }
         if let Some(pid) = clicked {
             self.inspector.pid = (self.inspector.pid != Some(pid)).then_some(pid);
         }
     }
 
-    fn process_detail(&self, ui: &mut egui::Ui, process: &os_view::ProcessInfo) {
+    fn process_detail(
+        &self,
+        ui: &mut egui::Ui,
+        process: &os_view::ProcessInfo,
+    ) -> Option<ProcessTarget> {
+        let mut reveal = None;
+        let stack_available = process.sp != 0
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.state != MachineState::Running)
+            && self.process_root_valid(process.pid, process.page_root);
         chrome::indented(ui, |ui| {
             ui.add_space(metrics::SECTION_GAP);
             kv_line(ui, "parent", &process.parent.to_string());
-            kv_line(ui, "pcb", &format!("{:#x}", process.pcb_pa));
+            kv_line(ui, "PCB", &format!("{:#x}", process.pcb_pa));
             kv_line(ui, "page root", &format!("{:#x}", process.page_root));
-            kv_line(ui, "sp", &format!("{:#x}", process.sp));
+            let sp_label = if process.sp_is_live {
+                "live SP"
+            } else {
+                "saved SP"
+            };
+            kv_line(ui, sp_label, &format!("{:#x}", process.sp));
+            let debug = self.launch_mode == LaunchMode::Debug;
+            ui.add_enabled_ui(debug, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .small_button("PCB in Memory")
+                        .on_hover_text("Open physical address")
+                        .clicked()
+                    {
+                        reveal = Some(ProcessTarget::Pcb(process.pcb_pa));
+                    }
+                    if ui
+                        .add_enabled(stack_available, egui::Button::new("SP in Memory").small())
+                        .on_disabled_hover_text("Pause with a valid process stack and page root")
+                        .on_hover_text("Open virtual address in this process")
+                        .clicked()
+                    {
+                        reveal = Some(ProcessTarget::Stack {
+                            pid: process.pid,
+                            root: process.page_root,
+                            sp: process.sp,
+                        });
+                    }
+                });
+            })
+            .response
+            .on_disabled_hover_text("Start with Debug to open Memory");
             if process.role == os_view::Role::Zombie {
                 kv_line(ui, "exit", &process.exit_code.to_string());
             }
@@ -97,11 +173,14 @@ impl FullStackApp {
             ui.add_space(metrics::SECTION_GAP);
         });
         let Some(live) = &self.live else {
-            return;
+            return reveal;
         };
+        if !stack_available {
+            return reveal;
+        }
         let stack = os_view::capture_stack(live.vm(), process);
         if stack.is_empty() {
-            return;
+            return reveal;
         }
         chrome::indented(ui, |ui| {
             ui.label(theme::label("stack"));
@@ -120,15 +199,27 @@ impl FullStackApp {
             mono_row(ui, &text, color);
         }
         ui.add_space(metrics::SECTION_GAP);
+        reveal
     }
 
     pub(super) fn guest_fs_pane(&mut self, ui: &mut egui::Ui) {
-        let Some(root) = self
-            .inspector
-            .cache
-            .as_ref()
-            .and_then(|c| c.fs_root.as_ref())
-        else {
+        let Some(live) = &self.live else { return };
+        let now = ui.input(|i| i.time);
+        if capture_due(
+            self.inspector.fs.as_ref().map(|c| (c.steps, c.time)),
+            live.steps,
+            live.state == MachineState::Running,
+            now,
+        ) {
+            self.inspector.fs = Some(FsCapture {
+                steps: live.steps,
+                time: now,
+                fs_root: live
+                    .fs_symbols()
+                    .and_then(|sym| fs_view::capture(live.vm(), sym)),
+            });
+        }
+        let Some(root) = self.inspector.fs.as_ref().and_then(|c| c.fs_root.as_ref()) else {
             chrome::centered_hint(ui, "Guest FS is not readable yet.");
             return;
         };
@@ -153,10 +244,7 @@ impl FullStackApp {
         };
         let (Some(sym), Some(root)) = (
             live.fs_symbols(),
-            self.inspector
-                .cache
-                .as_ref()
-                .and_then(|c| c.fs_root.as_ref()),
+            self.inspector.fs.as_ref().and_then(|c| c.fs_root.as_ref()),
         ) else {
             return;
         };
@@ -168,7 +256,11 @@ impl FullStackApp {
         chrome::hairline(ui);
         chrome::indented(ui, |ui| {
             ui.add_space(metrics::SECTION_GAP);
-            ui.label(theme::label(&node.name));
+            ui.label(theme::mono(
+                &node.name,
+                metrics::LABEL_TEXT_SIZE,
+                theme::TEXT_STRONG,
+            ));
             let shown = &bytes[..bytes.len().min(FS_PREVIEW_CAP)];
             let text = match std::str::from_utf8(shown) {
                 Ok(text) => text.to_owned(),
@@ -195,24 +287,42 @@ impl FullStackApp {
         });
     }
 
-    pub(super) fn trace_pane(&self, ui: &mut egui::Ui) {
+    pub(super) fn trace_pane(&mut self, ui: &mut egui::Ui) {
         let Some(cache) = &self.inspector.cache else {
             chrome::centered_hint(ui, "No capture yet.");
             return;
         };
+        if let Some(pid) = self.inspector.pid {
+            let count = cache.trace.iter().filter(|entry| entry.pid == pid).count();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("PID {pid} | {count} calls"));
+                if ui.small_button("All processes").clicked() {
+                    self.inspector.pid = None;
+                }
+            });
+        }
         if cache.trace.is_empty() {
-            chrome::centered_hint(ui, "No syscalls traced yet.");
+            chrome::centered_hint(ui, "No system calls yet. Resume to record them.");
             return;
         }
         egui::ScrollArea::vertical()
             .id_salt("trace_scroll")
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
+                let selected = self.inspector.pid;
                 for entry in &cache.trace {
-                    trace_row(ui, entry);
+                    if selected.is_none_or(|pid| pid == entry.pid) && trace_row(ui, entry).clicked()
+                    {
+                        self.inspector.pid = Some(entry.pid);
+                    }
                 }
             });
     }
+}
+
+enum ProcessTarget {
+    Pcb(u64),
+    Stack { pid: u64, root: u64, sp: u64 },
 }
 
 fn process_row(
@@ -242,6 +352,14 @@ fn process_row(
             theme::TEXT
         },
     );
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::SelectableLabel,
+            true,
+            selected,
+            format!("PID {}", process.pid),
+        )
+    });
     let (role, color) = role_style(process.role);
     painter.text(
         pos2(rect.right() - metrics::PANEL_INSET_X, rect.center().y),
@@ -329,11 +447,18 @@ fn find_fs_node(node: &fs_view::FsNode, inode: u64) -> Option<&fs_view::FsNode> 
         .find_map(|child| find_fs_node(child, inode))
 }
 
-fn trace_row(ui: &mut egui::Ui, entry: &os_view::TraceEntry) {
+fn trace_row(ui: &mut egui::Ui, entry: &os_view::TraceEntry) -> egui::Response {
     let width = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, metrics::ROW_HEIGHT), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, metrics::ROW_HEIGHT), Sense::click());
     let painter = ui.painter_at(rect);
-    if resp.hovered() {
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            true,
+            format!("Trace {} PID {}", entry.seq, entry.pid),
+        )
+    });
+    if resp.hovered() || resp.has_focus() {
         painter.rect_filled(rect, 0.0, theme::SURFACE_ALT);
     }
     painter.text(
@@ -350,22 +475,23 @@ fn trace_row(ui: &mut egui::Ui, entry: &os_view::TraceEntry) {
         FontId::monospace(metrics::STATUS_TEXT_SIZE),
         theme::TEXT_FAINT,
     );
-    resp.on_hover_text(format!(
-        "seq {}  pid {}  {} ({})\n\
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!(
+            "seq {}  pid {}  {} ({})\n\
          a0  {:#x}\na1  {:#x}\na2  {:#x}\na3  {:#x}\na4  {:#x}\na5  {:#x}\n\
          ret {:#x}",
-        entry.seq,
-        entry.pid,
-        syscall_name(entry.num),
-        entry.num,
-        entry.a0,
-        entry.a1,
-        entry.a2,
-        entry.a3,
-        entry.a4,
-        entry.a5,
-        entry.ret
-    ));
+            entry.seq,
+            entry.pid,
+            syscall_name(entry.num),
+            entry.num,
+            entry.a0,
+            entry.a1,
+            entry.a2,
+            entry.a3,
+            entry.a4,
+            entry.a5,
+            entry.ret
+        ))
 }
 
 // Mirrors kernel/syscall/syscalls.hll; unknown numbers print raw.
@@ -399,4 +525,101 @@ fn syscall_name(num: u64) -> String {
         _ => return format!("sys{num}"),
     };
     name.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{Harness, kittest::Queryable as _};
+    use full_stack::workspace::{IdeWorkspace, MemoryFs};
+
+    #[test]
+    #[ignore = "boots the kernel and shell"]
+    fn kernel_process_opens_physical_pcb_and_user_stack() {
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1366.0, 768.0))
+            .build_eframe(|cc| {
+                theme::apply(&cc.egui_ctx);
+                let mut app = FullStackApp::with_workspace(
+                    IdeWorkspace::sample().expect("sample"),
+                    Default::default(),
+                );
+                app.select_config(0);
+                app.debug_selected_config(1.0);
+                let live = app.live.as_mut().expect("kernel");
+                live.resume();
+                for _ in 0..100 {
+                    live.drive(1_000_000, std::time::Duration::from_secs(5));
+                    if !os_view::capture_trace(live.vm(), live.os_symbols().expect("scheduler"))
+                        .is_empty()
+                    {
+                        break;
+                    }
+                }
+                live.pause();
+                app
+            });
+        harness.get_by_label("Kernel").click();
+        harness.run_steps(3);
+        harness.get_by_label("PID 1").click();
+        harness.run_steps(3);
+        let app = harness.state();
+        let cache = app.inspector.cache.as_ref().expect("process snapshot");
+        let p = cache.processes.iter().find(|p| p.pid == 1).expect("shell");
+        let (root, sp, pcb) = (p.page_root, p.sp, p.pcb_pa);
+        assert!(cache.trace.iter().any(|e| e.pid == 1));
+        let live = app.live.as_ref().expect("session");
+        let pc = live.registers().pc;
+        assert!(live.translate_sv39(root, sp).is_some());
+        harness.get_by_label("PCB in Memory").click();
+        harness.run_steps(3);
+        assert_eq!(harness.state().memory_view.addr_text, format!("{pcb:x}"));
+        harness.get_by_label("SP in Memory").click();
+        harness.run_steps(3);
+        let app = harness.state();
+        assert_eq!(app.memory_view.process, Some((1, root)));
+        assert_eq!(app.memory_view.addr_text, format!("{sp:x}"));
+        assert_eq!(app.live.as_ref().expect("session").registers().pc, pc);
+    }
+
+    #[test]
+    fn trace_selection_filters_calls_and_can_clear_an_exited_pid() {
+        let workspace = IdeWorkspace::new(Box::new(MemoryFs::new())).expect("workspace");
+        let mut app = FullStackApp::with_workspace(workspace, Default::default());
+        let call = |seq, pid| os_view::TraceEntry {
+            seq,
+            pid,
+            num: 1,
+            a0: 0,
+            a1: 0,
+            a2: 0,
+            a3: 0,
+            a4: 0,
+            a5: 0,
+            ret: 0,
+        };
+        app.inspector.cache = Some(InspectCache {
+            steps: 1,
+            time: 0.0,
+            processes: vec![],
+            trace: vec![call(1, 7), call(2, 8)],
+        });
+        let mut harness = Harness::new_ui_state(
+            |ui, app: &mut FullStackApp| {
+                ui.columns(2, |panes| {
+                    app.trace_pane(&mut panes[0]);
+                    app.processes_pane(&mut panes[1]);
+                });
+            },
+            app,
+        );
+        harness.get_by_label("Trace 1 PID 7").click();
+        harness.run();
+        assert_eq!(harness.state().inspector.pid, Some(7));
+        assert!(harness.query_by_label("Trace 2 PID 8").is_none());
+        harness.get_by_label("Clear").click();
+        harness.run();
+        assert_eq!(harness.state().inspector.pid, None);
+        harness.get_by_label("Trace 2 PID 8");
+    }
 }

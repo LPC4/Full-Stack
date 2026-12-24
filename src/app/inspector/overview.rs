@@ -24,7 +24,7 @@ impl FullStackApp {
                 overview_capability_section(ui, caps);
             });
         if open_problems {
-            self.terminal_open = true;
+            self.set_terminal_visible(true);
             self.terminal.set_active_problems();
         }
         // A stage chip opens the built program's root at that pipeline stage.
@@ -255,8 +255,8 @@ fn clickable_stat_row(
     painter.text(
         pos2(rect.left() + metrics::PANEL_INSET_X, rect.center().y),
         Align2::LEFT_CENTER,
-        key,
-        FontId::monospace(metrics::LABEL_TEXT_SIZE),
+        theme::sentence(key),
+        FontId::proportional(theme::UI_TEXT_SIZE),
         theme::TEXT_DIM,
     );
     painter.text(

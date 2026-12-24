@@ -4,10 +4,10 @@ use crate::ui::theme::icons;
 use eframe::egui;
 use egui::{Align2, FontId, Sense, pos2, vec2};
 
-const RAIL_ICON_SIZE: f32 = 17.0;
+const RAIL_ICON_SIZE: f32 = 18.0;
 
 impl FullStackApp {
-    pub(super) fn activity_rail(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn activity_rail(&mut self, ui: &mut egui::Ui, stacked: bool) {
         ui.add_space(metrics::PANEL_TOP_PADDING);
         for (tool, icon, hint) in [
             (Tool::Files, icons::FILES, "Explorer"),
@@ -19,7 +19,14 @@ impl FullStackApp {
                 "Inspect runtime and artifacts",
             ),
         ] {
-            if rail_button(ui, icon, hint, self.tool == tool).clicked() {
+            let active = !self.settings_open
+                && self.tool == tool
+                && (!stacked
+                    || self.layout.compact_tool_open
+                    || (tool == Tool::Inspect && self.debugger_focused()));
+            if rail_button(ui, icon, hint, active).clicked() {
+                self.settings_open = false;
+                self.layout.compact_tool_open = stacked && !active;
                 self.tool = tool;
             }
         }
@@ -60,5 +67,6 @@ fn rail_button(ui: &mut egui::Ui, icon: &str, hint: &str, active: bool) -> egui:
         FontId::proportional(RAIL_ICON_SIZE),
         color,
     );
-    resp.on_hover_text(theme::mono(hint, metrics::STATUS_TEXT_SIZE, theme::TEXT))
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hint));
+    resp.on_hover_text(theme::ui(hint, theme::TEXT))
 }

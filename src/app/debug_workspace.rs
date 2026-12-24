@@ -1,0 +1,578 @@
+mod saved;
+
+use super::{FullStackApp, chrome, inspector::InspectorPane as Inspect, metrics};
+use crate::ui::theme;
+use eframe::egui;
+use egui_dock::{DockArea, DockState, NodeIndex, NodePath, Split, Style, TabInsert, TabViewer};
+use full_stack::session::MachineState;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+enum Pane {
+    Source,
+    Disassembly,
+    Memory,
+    Stack,
+    Breakpoints,
+    Terminal,
+    Inspector(Inspect),
+}
+
+impl Pane {
+    const ALL: [Self; 16] = [
+        Self::Source,
+        Self::Disassembly,
+        Self::Memory,
+        Self::Stack,
+        Self::Inspector(Inspect::Cpu),
+        Self::Breakpoints,
+        Self::Terminal,
+        Self::Inspector(Inspect::CallStack),
+        Self::Inspector(Inspect::Pipeline),
+        Self::Inspector(Inspect::Caches),
+        Self::Inspector(Inspect::Processes),
+        Self::Inspector(Inspect::Trace),
+        Self::Inspector(Inspect::GuestFs),
+        Self::Inspector(Inspect::Overview),
+        Self::Inspector(Inspect::Symbols),
+        Self::Inspector(Inspect::Artifacts),
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Source => "Source",
+            Self::Disassembly => "Disassembly",
+            Self::Memory => "Memory",
+            Self::Stack => "Stack",
+            Self::Breakpoints => "Breakpoints",
+            Self::Terminal => "Terminal",
+            Self::Inspector(Inspect::Cpu) => "Registers",
+            Self::Inspector(pane) => pane.label(),
+        }
+    }
+}
+
+type Dock = DockState<Pane>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default, Serialize, Deserialize)]
+enum Preset {
+    #[default]
+    Lesson,
+    Cpu,
+    Kernel,
+}
+
+impl Preset {
+    fn layout(self) -> Dock {
+        use Inspect::{Caches, CallStack, Cpu, Pipeline, Processes, Trace};
+        use Pane::{Breakpoints, Disassembly, Inspector, Memory, Source, Stack};
+        let [top, bottom, right, lower] = match self {
+            Self::Lesson => [
+                vec![Source, Disassembly],
+                vec![Memory, Stack],
+                vec![Inspector(Cpu), Inspector(CallStack)],
+                vec![Breakpoints],
+            ],
+            Self::Cpu => [
+                vec![Disassembly, Source],
+                vec![Inspector(Pipeline), Memory],
+                vec![Inspector(Cpu)],
+                vec![Inspector(Caches), Breakpoints],
+            ],
+            Self::Kernel => [
+                vec![Inspector(Processes), Source],
+                vec![Memory, Stack],
+                vec![Inspector(Cpu), Inspector(CallStack)],
+                vec![Inspector(Trace), Breakpoints],
+            ],
+        };
+        let mut dock = Dock::new(top);
+        let tree = dock.main_surface_mut();
+        let [left, side] = tree.split_right(NodeIndex::root(), 0.63, right);
+        tree.split_below(left, 0.57, bottom);
+        tree.split_below(side, 0.57, lower);
+        dock
+    }
+}
+
+#[derive(Clone, Copy)]
+struct InstructionSelection {
+    address: u64,
+    steps: u64,
+}
+
+pub(super) struct Workspace {
+    preset: Preset,
+    docks: [Dock; 3],
+    maximized: Option<Pane>,
+    pending: Option<Command>,
+    compact: Option<Pane>,
+    inspection: Option<InstructionSelection>,
+    reveals: u64,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self {
+            preset: Preset::Lesson,
+            docks: [Preset::Lesson, Preset::Cpu, Preset::Kernel].map(Preset::layout),
+            maximized: None,
+            pending: None,
+            compact: None,
+            inspection: None,
+            reveals: 0,
+        }
+    }
+}
+
+enum Command {
+    Reveal(Pane),
+    Inspect { has_source: bool },
+    Maximize(Pane),
+    Move(Pane, Pane, TabInsert),
+    Close(Pane),
+}
+
+impl Workspace {
+    fn dock(&self) -> &Dock {
+        &self.docks[self.preset as usize]
+    }
+
+    // Lets a view tell a repeated request for the same address from an idle frame.
+    pub(super) fn reveals(&self) -> u64 {
+        self.reveals
+    }
+
+    pub(super) fn show_disassembly(&mut self) {
+        if self.preset == Preset::Lesson {
+            self.pending = Some(Command::Reveal(Pane::Disassembly));
+        }
+    }
+
+    fn visible(&self, pane: Pane) -> bool {
+        if let Some(only) = self.maximized.or(self.compact) {
+            return only == pane;
+        }
+        let dock = self.dock();
+        dock.find_tab(&pane).is_some_and(|path| {
+            dock[path.node_path()]
+                .get_leaf()
+                .is_some_and(|leaf| leaf.active == path.tab)
+        })
+    }
+
+    fn apply(&mut self, command: Command) {
+        let prefer_disassembly = self.visible(Pane::Disassembly);
+        let dock = &mut self.docks[self.preset as usize];
+        let pane = match command {
+            Command::Inspect { has_source } => {
+                let pane = if has_source && !prefer_disassembly {
+                    Pane::Source
+                } else {
+                    Pane::Disassembly
+                };
+                if !self.visible(pane) {
+                    self.apply(Command::Reveal(pane));
+                }
+                return;
+            }
+            Command::Reveal(pane) => {
+                self.maximized = None;
+                if dock.find_tab(&pane).is_none() {
+                    dock.push_to_focused_leaf(pane);
+                }
+                pane
+            }
+            Command::Maximize(pane) => {
+                self.maximized = Some(pane);
+                pane
+            }
+            Command::Move(pane, target, insert) => {
+                self.maximized = None;
+                if let (Some(src), Some(dst)) = (dock.find_tab(&pane), dock.find_tab(&target)) {
+                    dock.move_tab(src, (dst.node_path(), insert));
+                }
+                pane
+            }
+            Command::Close(pane) => {
+                self.maximized = None;
+                self.compact = None;
+                if let Some(path) = dock.find_tab(&pane) {
+                    dock.remove_tab(path);
+                }
+                return;
+            }
+        };
+        if self.compact.is_some() {
+            self.compact = Some(pane);
+        }
+        if let Some(path) = dock.find_tab(&pane) {
+            dock.set_active_tab(path)
+                .expect("tab found in current dock");
+            dock.set_focused_node_and_surface(path.node_path());
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui, status: Option<(String, egui::Color32)>) -> bool {
+        let mut back_to_pc = false;
+        ui.spacing_mut().interact_size.y = metrics::VIEW_TAB_HEIGHT;
+        ui.add_space(metrics::SECTION_GAP);
+        let narrow = ui.available_width() < 660.0 || ui.available_height() < 400.0;
+        if !narrow {
+            self.compact = None;
+        }
+        let row = ui.horizontal_wrapped(|ui| {
+            ui.add_space(6.0);
+            for (preset, name) in [
+                (Preset::Lesson, "Lesson"),
+                (Preset::Cpu, "CPU"),
+                (Preset::Kernel, "Kernel"),
+            ] {
+                if chrome::view_tab(ui, name, self.preset == preset).clicked() {
+                    self.preset = preset;
+                    self.maximized = None;
+                    self.compact = None;
+                }
+            }
+            if narrow && self.compact.is_none() {
+                let active = self
+                    .dock()
+                    .iter_all_tabs()
+                    .filter(|(_, pane)| self.visible(**pane))
+                    .min_by_key(|(path, _)| {
+                        (
+                            Some(path.node_path()) != self.dock().focused_leaf(),
+                            path.node.0,
+                        )
+                    })
+                    .map(|(_, pane)| *pane);
+                self.compact = active;
+            }
+            ui.separator();
+            ui.menu_button(format!("Views {}", theme::icons::CARET_DOWN), |ui| {
+                for pane in Pane::ALL {
+                    if ui
+                        .selectable_label(self.visible(pane), pane.label())
+                        .clicked()
+                    {
+                        self.apply(Command::Reveal(pane));
+                        ui.close();
+                    }
+                }
+            });
+            ui.menu_button(format!("Layout {}", theme::icons::CARET_DOWN), |ui| {
+                let open: Vec<_> = self.dock().iter_all_tabs().map(|(_, p)| *p).collect();
+                for &pane in &open {
+                    ui.menu_button(pane.label(), |ui| self.pane_menu(ui, pane, &open));
+                }
+                ui.separator();
+                if ui.button("Reset current layout").clicked() {
+                    self.docks[self.preset as usize] = self.preset.layout();
+                    self.compact = None;
+                    self.maximized = None;
+                    ui.close();
+                }
+            });
+            if let Some(pane) = self.maximized {
+                ui.label(pane.label());
+                if ui.button("Restore").clicked() {
+                    self.maximized = None;
+                }
+            }
+            if let Some(selection) = self.inspection {
+                ui.separator();
+                ui.label(theme::ui(
+                    format!("Inspecting {:#x}", selection.address),
+                    theme::WARNING,
+                ));
+                back_to_pc = ui.button("Back to PC").clicked();
+            }
+        });
+        if let Some((text, color)) = status {
+            let used = row.response.rect;
+            let font = egui::FontId::proportional(theme::UI_TEXT_SIZE);
+            let galley = ui.fonts_mut(|f| f.layout_no_wrap(text, font, color));
+            let left = ui.max_rect().right() - metrics::PANEL_INSET_X - galley.size().x;
+            if used.height() < 2.0 * metrics::VIEW_TAB_HEIGHT && left > used.right() + 16.0 {
+                let top = used.center().y - galley.size().y / 2.0;
+                ui.painter().galley(egui::pos2(left, top), galley, color);
+            }
+        }
+        ui.add_space(metrics::SECTION_GAP);
+        back_to_pc
+    }
+
+    fn pane_menu(&mut self, ui: &mut egui::Ui, pane: Pane, open: &[Pane]) {
+        if ui.button("Maximize").clicked() {
+            self.pending = Some(Command::Maximize(pane));
+            ui.close();
+        }
+        for &target in open.iter().filter(|&&other| other != pane) {
+            ui.menu_button(format!("Move to {}", target.label()), |ui| {
+                for (label, insert) in [
+                    ("Group as tab", TabInsert::Append),
+                    ("Left", TabInsert::Split(Split::Left)),
+                    ("Right", TabInsert::Split(Split::Right)),
+                    ("Above", TabInsert::Split(Split::Above)),
+                    ("Below", TabInsert::Split(Split::Below)),
+                ] {
+                    if ui.button(label).clicked() {
+                        self.pending = Some(Command::Move(pane, target, insert));
+                        ui.close();
+                    }
+                }
+            });
+        }
+        if ui.button("Close").clicked() {
+            self.pending = Some(Command::Close(pane));
+            ui.close();
+        }
+    }
+}
+
+impl FullStackApp {
+    pub(super) fn inspect_instruction(&mut self, address: u64) {
+        let Some(live) = &self.live else { return };
+        if self.launch_mode != super::LaunchMode::Debug || live.state != MachineState::Paused {
+            return;
+        }
+        self.debug_workspace.inspection =
+            (address != live.registers().pc).then_some(InstructionSelection {
+                address,
+                steps: live.steps,
+            });
+        self.debug_workspace.pending = Some(Command::Inspect {
+            has_source: live.source_for_pc(address).is_some(),
+        });
+        self.debug_workspace.reveals += 1;
+        self.code_follow_scrolled = None;
+        self.focus_debugger();
+    }
+
+    pub(super) fn inspected_instruction(&self) -> Option<u64> {
+        self.debug_workspace.inspection.map(|s| s.address)
+    }
+
+    pub(super) fn clear_instruction_selection(&mut self) {
+        self.debug_workspace.inspection = None;
+        if matches!(self.debug_workspace.pending, Some(Command::Inspect { .. })) {
+            self.debug_workspace.pending = None;
+        }
+        self.code_follow_scrolled = None;
+    }
+
+    pub(super) fn terminal_visible(&self) -> bool {
+        if self.settings_open {
+            return false;
+        }
+        if self.debugger_focused() {
+            self.debug_workspace.visible(Pane::Terminal)
+        } else {
+            self.terminal_open
+        }
+    }
+
+    pub(super) fn set_terminal_visible(&mut self, visible: bool) {
+        if visible {
+            self.settings_open = false;
+        }
+        if self.debugger_focused() {
+            self.debug_workspace.pending = Some(if visible {
+                Command::Reveal(Pane::Terminal)
+            } else {
+                Command::Close(Pane::Terminal)
+            });
+        } else {
+            self.terminal_open = visible;
+        }
+    }
+
+    fn debugger_status(&self) -> Option<(String, egui::Color32)> {
+        let live = self.live.as_ref()?;
+        let (label, color) = super::machine_dock::state_style(&live.state);
+        if live.state != MachineState::Paused {
+            return Some((label, color));
+        }
+        let place = match live.source_for_pc(live.registers().pc) {
+            Some((file, line)) => format!("{}:{line}", file.rsplit('/').next().unwrap_or(file)),
+            None => format!("{:#x}", live.registers().pc),
+        };
+        // Pausing is routine here, so amber stays reserved for things to notice.
+        Some((format!("{label} at {place}"), theme::TEXT_DIM))
+    }
+
+    pub(super) fn debugger_surface(&mut self, ui: &mut egui::Ui) {
+        if let Some(selection) = self.debug_workspace.inspection
+            && !self.live.as_ref().is_some_and(|live| {
+                live.state == MachineState::Paused && live.steps == selection.steps
+            })
+        {
+            self.clear_instruction_selection();
+        }
+        let status = self.debugger_status();
+        let workspace = &mut self.debug_workspace;
+        if let Some(command) = workspace.pending.take() {
+            workspace.apply(command);
+        }
+        if workspace.toolbar(ui, status)
+            && let Some(live) = &self.live
+        {
+            self.inspect_instruction(live.registers().pc);
+        }
+        let workspace = &mut self.debug_workspace;
+        if let Some(pane) = workspace.maximized.or(workspace.compact) {
+            if workspace.maximized.is_none() {
+                chrome::panel_header(ui, pane.label());
+            }
+            self.debug_pane(ui, pane);
+        } else if workspace.dock().main_surface().is_empty() {
+            if ui.button("Restore layout").clicked() {
+                workspace.docks[workspace.preset as usize] = workspace.preset.layout();
+            }
+        } else {
+            let index = workspace.preset as usize;
+            let mut dock = std::mem::replace(&mut workspace.docks[index], Dock::new(vec![]));
+            let mut style = Style::from_egui(ui.style());
+            style.tab_bar.bg_fill = theme::CHROME;
+            style.tab_bar.height = metrics::TAB_STRIP_HEIGHT;
+            style.tab_bar.hline_color = theme::HAIRLINE;
+            style.tab_bar.corner_radius = egui::CornerRadius::ZERO;
+            let tab = &mut style.tab;
+            tab.tab_body.inner_margin = egui::Margin::ZERO;
+            tab.tab_body.bg_fill = theme::CANVAS;
+            tab.tab_body.stroke = egui::Stroke::NONE;
+            tab.tab_body.corner_radius = egui::CornerRadius::ZERO;
+            tab.hline_below_active_tab_name = false;
+            // The front tab shares the canvas with its pane; the rest stay on the strip.
+            for (state, fill, text) in [
+                (&mut tab.active, theme::CANVAS, theme::TEXT_STRONG),
+                (&mut tab.focused, theme::CANVAS, theme::TEXT_STRONG),
+                (
+                    &mut tab.active_with_kb_focus,
+                    theme::CANVAS,
+                    theme::ELECTRIC,
+                ),
+                (
+                    &mut tab.focused_with_kb_focus,
+                    theme::CANVAS,
+                    theme::ELECTRIC,
+                ),
+                (&mut tab.inactive, theme::CHROME, theme::TEXT_DIM),
+                (
+                    &mut tab.inactive_with_kb_focus,
+                    theme::CHROME,
+                    theme::ELECTRIC,
+                ),
+                (&mut tab.hovered, theme::SURFACE, theme::TEXT),
+            ] {
+                state.bg_fill = fill;
+                state.text_color = text;
+                state.outline_color = egui::Color32::TRANSPARENT;
+                state.corner_radius = egui::CornerRadius::ZERO;
+            }
+            style.separator.color_idle = theme::HAIRLINE;
+            style.separator.color_hovered = theme::ELECTRIC;
+            style.separator.color_dragged = theme::ELECTRIC;
+            DockArea::new(&mut dock)
+                .id(egui::Id::new(("debug_workspace", index)))
+                .style(style)
+                .show_close_buttons(false)
+                .show_leaf_collapse_buttons(false)
+                .show_leaf_close_all_buttons(false)
+                .show_secondary_button_hint(false)
+                .show_inside(ui, &mut Viewer(self));
+            self.debug_workspace.docks[index] = dock;
+        }
+        self.route_memory_request(ui.ctx());
+        if self.debug_workspace.pending.is_some() {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    pub(super) fn route_memory_request(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.memory_view.reveal_memory) {
+            self.debug_workspace.pending = Some(Command::Reveal(Pane::Memory));
+            ctx.request_repaint();
+        }
+    }
+
+    fn debug_pane(&mut self, ui: &mut egui::Ui, pane: Pane) {
+        ui.push_id(pane, |ui| match pane {
+            Pane::Terminal => self.terminal_panel(ui, ui.input(|i| i.time)),
+            Pane::Source => self.show_code_follow(ui),
+            Pane::Disassembly => self.show_disasm(ui),
+            Pane::Memory => {
+                if let Some((pid, root)) = self.memory_view.process {
+                    let running = self.live.as_ref().is_some_and(|live| {
+                        live.state == full_stack::session::MachineState::Running
+                    });
+                    if !running {
+                        self.refresh_inspect_cache(ui.input(|i| i.time));
+                    }
+                    if running || !self.process_root_valid(pid, root) {
+                        let message = if running {
+                            format!("Pause to inspect PID {pid} memory.")
+                        } else {
+                            format!("PID {pid} address space is no longer available.")
+                        };
+                        ui.label(message);
+                        if ui.button("Return to CPU memory").clicked() {
+                            self.memory_view = Default::default();
+                        }
+                        return;
+                    }
+                }
+                if self.memory_view.follow.is_some() {
+                    ui.horizontal(|ui| self.memory_view.follow_control(ui));
+                }
+                self.show_memory(ui);
+            }
+            Pane::Stack => self.show_stack(ui),
+            Pane::Breakpoints => {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.machine_dock(ui));
+            }
+            Pane::Inspector(pane) => {
+                ui.add_space(metrics::SECTION_GAP);
+                self.inspector_content(ui, pane);
+            }
+        });
+    }
+}
+
+struct Viewer<'a>(&'a mut FullStackApp);
+
+impl TabViewer for Viewer<'_> {
+    type Tab = Pane;
+
+    fn title(&mut self, tab: &mut Pane) -> egui::WidgetText {
+        egui::RichText::new(tab.label())
+            .font(egui::FontId::proportional(theme::UI_TEXT_SIZE))
+            .into()
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Pane) {
+        self.0.debug_pane(ui, *tab);
+    }
+
+    fn on_tab_button(&mut self, tab: &mut Pane, response: &egui::Response) {
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tab.label()));
+        if response.double_clicked() {
+            self.0.debug_workspace.pending = Some(Command::Maximize(*tab));
+        }
+    }
+
+    fn allowed_in_windows(&self, _: &mut Pane) -> bool {
+        false
+    }
+
+    fn scroll_bars(&self, _: &Pane) -> [bool; 2] {
+        [false; 2]
+    }
+
+    fn context_menu(&mut self, ui: &mut egui::Ui, tab: &mut Pane, _: NodePath) {
+        self.0.debug_workspace.pane_menu(ui, *tab, &[]);
+    }
+}

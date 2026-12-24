@@ -75,11 +75,7 @@ impl FullStackApp {
                 egui::TextEdit::singleline(&mut self.find.query)
                     .id_salt("find_query")
                     .font(egui::TextStyle::Monospace)
-                    .hint_text(theme::mono(
-                        "find in file",
-                        metrics::LABEL_TEXT_SIZE,
-                        theme::TEXT_FAINT,
-                    ))
+                    .hint_text(theme::ui("Find in file", theme::TEXT_FAINT))
                     .desired_width(220.0),
             );
             if self.find.focus {

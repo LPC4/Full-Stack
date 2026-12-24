@@ -16,18 +16,15 @@ const MEM_ROWS: usize = 32;
 const MEM_WINDOW: u64 = (MEM_ROW_BYTES * MEM_ROWS) as u64;
 const DISASM_GUTTER: f32 = 24.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DebugView {
-    Code,
-    Disasm,
-    Memory,
-    Stack,
-}
-
 pub(crate) struct MemoryViewState {
     pub(super) addr_text: String,
     addr: u64,
     physical: bool,
+    pub(super) process: Option<(u64, u64)>,
+    anchor: u64,
+    pub(super) reveal_memory: bool,
+    pub(super) follow: Option<usize>,
+    reveal: bool,
 }
 
 impl Default for MemoryViewState {
@@ -37,6 +34,11 @@ impl Default for MemoryViewState {
             addr_text: format!("{addr:x}"),
             addr,
             physical: false,
+            process: None,
+            anchor: addr,
+            reveal_memory: false,
+            follow: None,
+            reveal: true,
         }
     }
 }
@@ -44,6 +46,13 @@ impl Default for MemoryViewState {
 enum DisasmAction {
     Toggle(u64),
     RunTo(u64),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum InstructionMark {
+    Pc,
+    Inspected,
+    None,
 }
 
 // Shared character-grid metrics so all debug rows column-align exactly.
@@ -80,18 +89,23 @@ impl FullStackApp {
         };
         let regs = live.registers();
         let pc = regs.pc;
-        let start = pc.saturating_sub(DISASM_BACK * 4) & !3;
+        let target_pc = self.inspected_instruction().unwrap_or(pc);
         let count = (DISASM_BACK + DISASM_AHEAD) as usize;
+        let start = target_pc
+            .saturating_sub(DISASM_BACK * 4)
+            .min(u64::MAX - (count as u64 * 4 - 1))
+            & !3;
         let bytes = live.read_virtual(start, count * 4);
         let paused = live.state == MachineState::Paused;
         // Resolve source markers up front: the render loop can then show real
         // source text without overlapping the live borrow with a workspace read.
         let markers = self.disasm_source_markers(start, count);
+        let reveal = (target_pc, self.debug_workspace.reveals());
         let Some(live) = &mut self.live else { return };
+        ui.add_space(metrics::PANEL_HEADER_PAD_Y);
         ui.horizontal(|ui| {
             ui.add_space(metrics::PANEL_INSET_X);
-            ui.label(theme::label("disassembly"));
-            if let Some((name, offset)) = live.symbol_near(pc) {
+            if let Some((name, offset)) = live.symbol_near(target_pc) {
                 let tag = if offset == 0 {
                     name.to_owned()
                 } else {
@@ -100,29 +114,17 @@ impl FullStackApp {
                 ui.label(theme::mono(tag, metrics::STATUS_TEXT_SIZE, theme::TEXT_DIM));
             }
             if !paused {
-                ui.label(theme::mono(
-                    "pause to step",
-                    metrics::STATUS_TEXT_SIZE,
-                    theme::TEXT_FAINT,
-                ));
+                ui.label(theme::ui("Pause to step", theme::TEXT_FAINT));
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(metrics::PANEL_INSET_X);
-                ui.label(theme::mono(
-                    "click: breakpoint \u{00B7} ctrl+click: run to",
-                    metrics::STATUS_TEXT_SIZE,
-                    theme::TEXT_FAINT,
-                ));
-            });
         });
-        ui.add_space(metrics::PANEL_HEADER_PAD_Y);
+        ui.add_space(metrics::PANEL_HEADER_PAD_BOTTOM);
         chrome::hairline(ui);
 
         let grid = Grid::new(ui);
         let mut action = None;
         // Keep the pc row in view whenever the machine moved since last frame.
         let follow_id = ui.make_persistent_id("disasm_follow_pc");
-        let follow = ui.data(|d| d.get_temp::<u64>(follow_id)) != Some(pc);
+        let follow = ui.data(|d| d.get_temp::<(u64, u64)>(follow_id)) != Some(reveal);
         egui::ScrollArea::vertical()
             .id_salt("disasm_scroll")
             .auto_shrink([false, false])
@@ -148,18 +150,24 @@ impl FullStackApp {
                         addr,
                         word,
                         target_label.as_deref(),
-                        addr == pc,
+                        if addr == pc {
+                            InstructionMark::Pc
+                        } else if addr == target_pc {
+                            InstructionMark::Inspected
+                        } else {
+                            InstructionMark::None
+                        },
                         has_bp,
                     );
                     if row_action.is_some() {
                         action = row_action;
                     }
-                    if addr == pc && follow {
+                    if addr == target_pc && follow {
                         ui.scroll_to_rect(rect, Some(egui::Align::Center));
                     }
                 }
             });
-        ui.data_mut(|d| d.insert_temp(follow_id, pc));
+        ui.data_mut(|d| d.insert_temp(follow_id, reveal));
 
         let mut persist_breakpoints = false;
         match action {
@@ -229,16 +237,18 @@ impl FullStackApp {
             return;
         };
         let regs = live.registers();
-
+        if let Some(index) = self.memory_view.follow
+            && self.memory_view.addr != regs.x[index]
+        {
+            self.memory_view.anchor = regs.x[index];
+            self.memory_view.addr = regs.x[index];
+            self.memory_view.addr_text = format!("{:x}", regs.x[index]);
+            self.memory_view.reveal = true;
+        }
         ui.add_space(metrics::PANEL_HEADER_PAD_Y);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add_space(metrics::PANEL_INSET_X);
-            ui.label(theme::label("memory"));
-            ui.label(theme::mono(
-                "0x",
-                metrics::STATUS_TEXT_SIZE,
-                theme::TEXT_FAINT,
-            ));
+            ui.label(theme::ui("Address", theme::TEXT_FAINT));
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.memory_view.addr_text)
                     .id_salt("memory_addr")
@@ -246,80 +256,180 @@ impl FullStackApp {
                     .text_color(theme::TEXT)
                     .desired_width(110.0),
             );
-            if edit.changed()
-                && let Ok(addr) = u64::from_str_radix(self.memory_view.addr_text.trim(), 16)
-            {
-                self.memory_view.addr = addr;
+            if edit.changed() {
+                self.memory_view.follow = None;
+                if let Some(addr) = parse_address(&self.memory_view.addr_text) {
+                    self.memory_view.anchor = addr;
+                    self.memory_view.addr = addr;
+                    self.memory_view.reveal = true;
+                }
             }
-            if let Some(physical) = address_space_toggle(ui, self.memory_view.physical) {
+            let space = ui.scope(|ui| {
+                chrome::segmented(ui, &["VA", "PA"], usize::from(self.memory_view.physical))
+            });
+            space
+                .response
+                .on_hover_text("VA reads through the MMU, PA reads raw RAM");
+            if let Some(physical) = space.inner.map(|index| index == 1) {
+                self.memory_view.follow = None;
+                self.memory_view.process = None;
                 self.memory_view.physical = physical;
             }
             if small_toggle(ui, "pc")
                 .on_hover_text("Jump to the program counter")
                 .clicked()
             {
-                self.memory_view.set_addr(regs.pc);
+                self.memory_view.reveal_cpu(regs.pc);
             }
             if small_toggle(ui, "sp")
                 .on_hover_text("Jump to the stack pointer")
                 .clicked()
             {
-                self.memory_view.set_addr(regs.x[2]);
+                self.memory_view.reveal_cpu(regs.x[2]);
             }
-            if small_toggle(ui, "\u{25C0}")
+            if small_toggle(ui, theme::icons::CARET_UP)
                 .on_hover_text("Scroll up one screen")
                 .clicked()
             {
                 self.memory_view.page(false);
             }
-            if small_toggle(ui, "\u{25B6}")
+            if small_toggle(ui, theme::icons::CARET_DOWN)
                 .on_hover_text("Scroll down one screen")
                 .clicked()
             {
                 self.memory_view.page(true);
             }
-            if !self.memory_view.physical {
-                match live.translate(self.memory_view.addr) {
-                    Some(pa) => ui.label(theme::mono(
-                        format!("\u{2192} pa {pa:#x}"),
-                        metrics::STATUS_TEXT_SIZE,
-                        theme::TEXT_FAINT,
-                    )),
-                    None => ui.label(theme::mono(
-                        "\u{2192} unmapped",
-                        metrics::STATUS_TEXT_SIZE,
-                        theme::WARNING,
-                    )),
+            if let Some((pid, _)) = self.memory_view.process {
+                ui.label(theme::ui(format!("PID {pid}"), theme::WARNING));
+            }
+            if parse_address(&self.memory_view.addr_text).is_none() {
+                ui.label(theme::ui("Enter a hex address", theme::WARNING));
+            } else if !self.memory_view.physical {
+                // An identity mapping would only repeat the address beside it.
+                let mapping = match self.memory_view.translate(live, self.memory_view.addr) {
+                    Some(pa) if pa == self.memory_view.addr => None,
+                    Some(pa) => Some(theme::ui(format!("Physical {pa:#x}"), theme::TEXT_DIM)),
+                    None => Some(theme::ui("Unmapped", theme::WARNING)),
                 };
+                if let Some(mapping) = mapping {
+                    ui.add(egui::Label::new(mapping).extend());
+                }
             }
         });
-        ui.add_space(metrics::PANEL_HEADER_PAD_Y);
+        ui.add_space(metrics::PANEL_HEADER_PAD_BOTTOM);
         chrome::hairline(ui);
 
-        let base = self.memory_view.addr & !0xF;
-        let len = MEM_ROW_BYTES * MEM_ROWS;
-        let bytes = if self.memory_view.physical {
-            live.read_physical(base, len)
-        } else {
-            live.read_virtual(base, len)
-        };
+        if parse_address(&self.memory_view.addr_text).is_none() {
+            return;
+        }
         let grid = Grid::new(ui);
-        let min_width = grid.x(0.0, ascii_col() + MEM_ROW_BYTES) + 2.0 * metrics::PANEL_INSET_X;
-        egui::ScrollArea::both()
+        let width = ui.available_width() - 2.0 * metrics::PANEL_INSET_X;
+        let columns = if grid.x(0.0, ascii_col(MEM_ROW_BYTES)) <= width {
+            16
+        } else {
+            8
+        };
+        let grid_focus = ui.interact(
+            ui.available_rect_before_wrap(),
+            ui.make_persistent_id("memory_grid"),
+            Sense::focusable_noninteractive(),
+        );
+        let moved = if grid_focus.has_focus() {
+            ui.memory_mut(|mem| {
+                mem.set_focus_lock_filter(
+                    grid_focus.id,
+                    egui::EventFilter {
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        ..Default::default()
+                    },
+                );
+            });
+            let moved = self.memory_view.navigate(ui, columns);
+            if moved {
+                ui.memory_mut(|mem| mem.move_focus(egui::FocusDirection::None));
+                ui.ctx().request_repaint();
+            }
+            moved
+        } else {
+            false
+        };
+        let base = self.memory_view.anchor.min(self.memory_view.addr) & !(columns as u64 - 1);
+        let offset = (self.memory_view.addr - base) as usize;
+        let len = MEM_WINDOW as usize + columns;
+        let bytes = memory_window(
+            base,
+            len,
+            |va| self.memory_view.translate(live, va),
+            |pa| live.peek_physical_byte(pa),
+        );
+        let (detail, color) = match decode_word(&bytes[offset..]) {
+            Some(value) => (format!("u64 LE   {value:#018x}   {value}"), theme::TEXT),
+            None => ("u64 LE   unavailable".to_owned(), theme::WARNING),
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(metrics::PANEL_INSET_X);
+            ui.label(theme::mono(detail, metrics::STATUS_TEXT_SIZE, color));
+        });
+        let extra = format_addr(base.saturating_add(MEM_WINDOW - 1)).len() - 8;
+        let min_width =
+            grid.x(0.0, extra + ascii_col(columns) + columns) + 2.0 * metrics::PANEL_INSET_X;
+        let mut scroll = egui::ScrollArea::both();
+        if std::mem::take(&mut self.memory_view.reveal) {
+            let column = byte_col((self.memory_view.addr - base) as usize);
+            let end = grid.x(metrics::PANEL_INSET_X, extra + column + 4);
+            scroll = scroll.scroll_offset(vec2((end - ui.available_width()).max(0.0), 0.0));
+        }
+        scroll
             .id_salt("memory_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 ui.set_min_width(min_width);
-                hex_header_row(ui, &grid);
-                for row in 0..MEM_ROWS {
-                    hex_row(
-                        ui,
-                        &grid,
-                        base + (row * MEM_ROW_BYTES) as u64,
-                        &bytes[row * MEM_ROW_BYTES..(row + 1) * MEM_ROW_BYTES],
-                        row % 2 == 1,
-                    );
+                hex_header_row(ui, &grid, extra, columns);
+                for (row, chunk) in bytes
+                    .chunks(columns)
+                    .take(MEM_WINDOW as usize / columns)
+                    .enumerate()
+                {
+                    let Some(addr) = base.checked_add((row * columns) as u64) else {
+                        break;
+                    };
+                    let selected_column = self
+                        .memory_view
+                        .addr
+                        .checked_sub(addr)
+                        .filter(|offset| *offset < columns as u64);
+                    if chunk.iter().all(Option::is_none) && selected_column.is_none() {
+                        let reason = if self.memory_view.translate(live, addr).is_none() {
+                            "unmapped"
+                        } else {
+                            "unavailable"
+                        };
+                        caption_row(ui, &format!("{addr:#x}   {reason}"));
+                        continue;
+                    }
+                    let row_start = ui.cursor().min;
+                    if let Some(selected) =
+                        hex_row(ui, &grid, addr, extra, self.memory_view.addr, chunk)
+                    {
+                        self.memory_view.select(selected);
+                        grid_focus.request_focus();
+                        ui.ctx().request_repaint();
+                    }
+                    if moved && let Some(column) = selected_column {
+                        let x = grid.x(
+                            row_start.x + metrics::PANEL_INSET_X,
+                            extra + byte_col(column as usize),
+                        );
+                        ui.scroll_to_rect(
+                            egui::Rect::from_min_size(
+                                pos2(x - 2.0, row_start.y),
+                                vec2(2.0 * grid.char_w + 4.0, metrics::ROW_HEIGHT),
+                            ),
+                            None,
+                        );
+                    }
                 }
             });
     }
@@ -337,7 +447,6 @@ impl FullStackApp {
         ui.add_space(metrics::PANEL_HEADER_PAD_Y);
         ui.horizontal(|ui| {
             ui.add_space(metrics::PANEL_INSET_X);
-            ui.label(theme::label("stack"));
             ui.label(theme::mono(
                 format!("sp {:#x}", model.sp),
                 metrics::STATUS_TEXT_SIZE,
@@ -348,13 +457,12 @@ impl FullStackApp {
                 metrics::STATUS_TEXT_SIZE,
                 theme::ELECTRIC,
             ));
-            ui.label(theme::mono(
+            ui.label(theme::ui(
                 format!("{} bytes used", model.top.saturating_sub(model.sp)),
-                metrics::STATUS_TEXT_SIZE,
                 theme::TEXT_FAINT,
             ));
         });
-        ui.add_space(metrics::PANEL_HEADER_PAD_Y);
+        ui.add_space(metrics::PANEL_HEADER_PAD_BOTTOM);
         chrome::hairline(ui);
 
         let grid = Grid::new(ui);
@@ -376,14 +484,149 @@ impl FullStackApp {
     }
 }
 
+fn parse_address(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let hex = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u64::from_str_radix(hex, 16).ok()
+}
+
+fn decode_word(bytes: &[Option<u8>]) -> Option<u64> {
+    let mut word = [0; 8];
+    for (i, b) in word.iter_mut().enumerate() {
+        *b = (*bytes.get(i)?)?;
+    }
+    Some(u64::from_le_bytes(word))
+}
+
+fn memory_window(
+    base: u64,
+    len: usize,
+    translate: impl Fn(u64) -> Option<u64>,
+    read: impl Fn(u64) -> Option<u8>,
+) -> Vec<Option<u8>> {
+    let len = (u64::MAX - base).saturating_add(1).min(len as u64) as usize;
+    let mut bytes = vec![None; len];
+    let mut offset = 0;
+    while offset < len {
+        let addr = base + offset as u64;
+        let size = (4096 - (addr & 4095) as usize).min(len - offset);
+        if let Some(pa) = translate(addr) {
+            for i in 0..size {
+                bytes[offset + i] = read(pa + i as u64);
+            }
+        }
+        offset += size;
+    }
+    bytes
+}
+
 impl MemoryViewState {
+    fn translate(&self, live: &full_stack::session::LiveMachine, addr: u64) -> Option<u64> {
+        if let Some((_, root)) = self.process {
+            live.translate_sv39(root, addr)
+        } else if self.physical {
+            Some(addr)
+        } else {
+            live.translate(addr)
+        }
+    }
+
+    pub(super) fn reveal_physical(&mut self, addr: u64) {
+        self.process = None;
+        self.physical = true;
+        self.reveal_memory = true;
+        self.set_addr(addr);
+    }
+
+    pub(super) fn reveal_process(&mut self, pid: u64, root_pa: u64, addr: u64) {
+        self.process = Some((pid, root_pa));
+        self.physical = false;
+        self.reveal_memory = true;
+        self.set_addr(addr);
+    }
+
+    pub(super) fn reveal_cpu(&mut self, addr: u64) {
+        self.process = None;
+        self.physical = false;
+        self.set_addr(addr);
+    }
+
+    pub(super) fn follow_register(&mut self, index: usize, value: u64) {
+        self.reveal_memory = true;
+        self.reveal_cpu(value);
+        self.follow = Some(index);
+    }
+
+    pub(super) fn follow_control(&mut self, ui: &mut egui::Ui) {
+        if let Some(index) = self.follow {
+            ui.label(theme::ui(
+                format!("Following {}", xreg_name(index)),
+                theme::ELECTRIC,
+            ));
+            if ui.button("Pin address").clicked() {
+                self.follow = None;
+            }
+        }
+    }
+
     fn set_addr(&mut self, addr: u64) {
+        self.anchor = addr;
+        self.reveal = true;
+        self.select(addr);
+    }
+
+    fn select(&mut self, addr: u64) {
+        self.follow = None;
         self.addr = addr;
         self.addr_text = format!("{addr:x}");
     }
 
+    fn navigate(&mut self, ui: &egui::Ui, columns: usize) -> bool {
+        let row = i64::try_from(columns).expect("a memory row has 8 or 16 bytes");
+        let mut handled = false;
+        ui.input_mut(|input| {
+            input.events.retain(|event| {
+                let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                let step = match key {
+                    egui::Key::ArrowLeft => -1,
+                    egui::Key::ArrowRight => 1,
+                    egui::Key::ArrowUp => -row,
+                    egui::Key::ArrowDown => row,
+                    _ => return true,
+                };
+                self.move_selection(step, columns);
+                handled = true;
+                false
+            });
+        });
+        handled
+    }
+
+    fn move_selection(&mut self, step: i64, columns: usize) {
+        let addr = self.addr.saturating_add_signed(step);
+        let base = self.anchor.min(self.addr) & !(columns as u64 - 1);
+        if addr < base || addr - base >= MEM_WINDOW {
+            self.anchor = addr;
+        }
+        self.select(addr);
+    }
+
     fn page(&mut self, forward: bool) {
-        let cur = self.addr & !0xF;
+        let cur = self.anchor & !0xF;
         let next = if forward {
             cur.saturating_add(MEM_WINDOW)
         } else {
@@ -608,16 +851,15 @@ fn stack_row(ui: &mut egui::Ui, grid: &Grid, slot: &StackSlot) {
         grid.font.clone(),
         theme::TEXT_DIM,
     );
-    painter.text(
-        pos2(grid.x(left, ST_VALUE_COL), mid),
-        Align2::LEFT_CENTER,
-        format!("{:016x}", slot.value),
-        grid.font.clone(),
-        if slot.value == 0 {
-            theme::TEXT_FAINT
-        } else {
-            theme::TEXT
-        },
+    let value = painter.layout_job(theme::padded_hex(
+        slot.value,
+        metrics::LABEL_TEXT_SIZE,
+        theme::TEXT,
+    ));
+    painter.galley(
+        pos2(grid.x(left, ST_VALUE_COL), mid - value.size().y / 2.0),
+        value,
+        theme::TEXT,
     );
     painter.text(
         pos2(grid.x(left, ST_SPOFF_COL), mid),
@@ -659,16 +901,22 @@ fn disasm_row(
     addr: u64,
     word: u32,
     target_label: Option<&str>,
-    is_pc: bool,
+    mark: InstructionMark,
     has_bp: bool,
 ) -> (egui::Rect, Option<DisasmAction>) {
     let width = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(width, metrics::ROW_HEIGHT), Sense::click());
     let painter = ui.painter_at(rect);
-    if is_pc {
+    let is_pc = mark == InstructionMark::Pc;
+    let addr_color = match mark {
+        InstructionMark::Pc => theme::ELECTRIC,
+        InstructionMark::Inspected => theme::WARNING,
+        InstructionMark::None => theme::TEXT_DIM,
+    };
+    if mark != InstructionMark::None {
         painter.rect_filled(rect, 0.0, theme::SURFACE);
         let bar = egui::Rect::from_min_max(rect.left_top(), pos2(rect.left() + 2.0, rect.bottom()));
-        painter.rect_filled(bar, 0.0, theme::ELECTRIC);
+        painter.rect_filled(bar, 0.0, addr_color);
     } else if resp.hovered() {
         painter.rect_filled(rect, 0.0, theme::SURFACE_ALT);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -693,11 +941,6 @@ fn disasm_row(
         );
     }
 
-    let addr_color = if is_pc {
-        theme::ELECTRIC
-    } else {
-        theme::TEXT_DIM
-    };
     painter.text(
         pos2(grid.x(left, 0), mid_y),
         Align2::LEFT_CENTER,
@@ -854,17 +1097,17 @@ fn symbol_label_row(ui: &mut egui::Ui, name: &str, gap_above: bool) {
     );
 }
 
-fn ascii_col() -> usize {
-    // addr(8) + gap(3) + 16 bytes at 3 chars + mid gap(1) + gap(2)
-    8 + 3 + MEM_ROW_BYTES * 3 + 1 + 2
+fn ascii_col(columns: usize) -> usize {
+    byte_col(columns - 1) + 5
 }
 
-fn hex_header_row(ui: &mut egui::Ui, grid: &Grid) {
+fn hex_header_row(ui: &mut egui::Ui, grid: &Grid, extra: usize, columns: usize) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, metrics::ROW_HEIGHT), Sense::hover());
     let painter = ui.painter_at(rect);
     let left = rect.left() + metrics::PANEL_INSET_X;
-    for i in 0..MEM_ROW_BYTES {
+    let left = grid.x(left, extra);
+    for i in 0..columns {
         painter.text(
             pos2(grid.x(left, byte_col(i)), rect.center().y),
             Align2::LEFT_CENTER,
@@ -874,7 +1117,7 @@ fn hex_header_row(ui: &mut egui::Ui, grid: &Grid) {
         );
     }
     painter.text(
-        pos2(grid.x(left, ascii_col()), rect.center().y),
+        pos2(grid.x(left, ascii_col(columns)), rect.center().y),
         Align2::LEFT_CENTER,
         "ascii",
         grid.font.clone(),
@@ -886,13 +1129,17 @@ fn byte_col(i: usize) -> usize {
     8 + 3 + i * 3 + usize::from(i >= 8)
 }
 
-fn hex_row(ui: &mut egui::Ui, grid: &Grid, addr: u64, bytes: &[u8], stripe: bool) {
+fn hex_row(
+    ui: &mut egui::Ui,
+    grid: &Grid,
+    addr: u64,
+    extra: usize,
+    selected: u64,
+    bytes: &[Option<u8>],
+) -> Option<u64> {
     let width = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, metrics::ROW_HEIGHT), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, metrics::ROW_HEIGHT), Sense::CLICK);
     let painter = ui.painter_at(rect);
-    if stripe {
-        painter.rect_filled(rect, 0.0, theme::WELL);
-    }
     if resp.hovered() {
         painter.rect_filled(rect, 0.0, theme::SURFACE_ALT);
     }
@@ -905,9 +1152,27 @@ fn hex_row(ui: &mut egui::Ui, grid: &Grid, addr: u64, bytes: &[u8], stripe: bool
         grid.font.clone(),
         theme::TEXT_DIM,
     );
+    let left = grid.x(left, extra);
     let mut ascii = String::with_capacity(bytes.len());
     for (i, byte) in bytes.iter().enumerate() {
-        let color = if *byte == 0 {
+        let address = addr + i as u64;
+        let color = if (selected..=selected.saturating_add(7)).contains(&address) {
+            let first = address == selected;
+            let x = grid.x(left, byte_col(i));
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    pos2(x - 2.0, rect.top()),
+                    pos2(grid.x(left, byte_col(i) + 2) + 2.0, rect.bottom()),
+                ),
+                2.0,
+                if first {
+                    theme::ELECTRIC
+                } else {
+                    theme::ELECTRIC.gamma_multiply(0.2)
+                },
+            );
+            if first { theme::WELL } else { theme::TEXT }
+        } else if *byte == Some(0) {
             theme::TEXT_FAINT
         } else {
             theme::TEXT
@@ -915,71 +1180,30 @@ fn hex_row(ui: &mut egui::Ui, grid: &Grid, addr: u64, bytes: &[u8], stripe: bool
         painter.text(
             pos2(grid.x(left, byte_col(i)), mid_y),
             Align2::LEFT_CENTER,
-            format!("{byte:02x}"),
+            byte.map_or_else(|| "--".into(), |b| format!("{b:02x}")),
             grid.font.clone(),
             color,
         );
-        ascii.push(if byte.is_ascii_graphic() || *byte == b' ' {
-            *byte as char
-        } else {
-            '.'
+        ascii.push(match byte {
+            Some(b) if b.is_ascii_graphic() || *b == b' ' => *b as char,
+            Some(_) => '.',
+            None => '-',
         });
     }
     painter.text(
-        pos2(grid.x(left, ascii_col()), mid_y),
+        pos2(grid.x(left, ascii_col(bytes.len())), mid_y),
         Align2::LEFT_CENTER,
         ascii,
         grid.font.clone(),
         theme::TEXT_DIM,
     );
-}
-
-fn address_space_toggle(ui: &mut egui::Ui, physical: bool) -> Option<bool> {
-    const SEG_W: f32 = 26.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(SEG_W * 2.0, 18.0), Sense::click());
-    let painter = ui.painter_at(rect);
-    for (i, (label, active)) in [("va", !physical), ("pa", physical)].iter().enumerate() {
-        let seg = egui::Rect::from_min_size(
-            pos2(rect.left() + i as f32 * SEG_W, rect.top()),
-            vec2(SEG_W, rect.height()),
-        );
-        if *active {
-            painter.rect_filled(seg, 0.0, theme::SURFACE);
-        }
-        painter.text(
-            seg.center(),
-            Align2::CENTER_CENTER,
-            *label,
-            FontId::monospace(metrics::STATUS_TEXT_SIZE),
-            if *active {
-                theme::ELECTRIC
-            } else {
-                theme::TEXT_FAINT
-            },
-        );
-    }
-    painter.line_segment(
-        [
-            pos2(rect.center().x, rect.top()),
-            pos2(rect.center().x, rect.bottom()),
-        ],
-        egui::Stroke::new(1.0, theme::HAIRLINE),
-    );
-    painter.rect_stroke(
-        rect,
-        egui::CornerRadius::ZERO,
-        egui::Stroke::new(1.0, theme::HAIRLINE),
-        egui::StrokeKind::Inside,
-    );
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    let clicked = resp
-        .interact_pointer_pos()
-        .filter(|_| resp.clicked())
-        .map(|pos| pos.x >= rect.center().x);
-    resp.on_hover_text("Address space: va reads through the MMU, pa reads raw RAM");
-    clicked
+    let x = resp.hover_pos()?.x;
+    let index = (0..bytes.len()).find(|&i| {
+        let start = grid.x(left, byte_col(i)) - 2.0;
+        (start..grid.x(left, byte_col(i) + 2) + 2.0).contains(&x)
+    })?;
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    resp.clicked().then_some(addr + index as u64)
 }
 
 fn small_toggle(ui: &mut egui::Ui, label: &str) -> egui::Response {
@@ -999,6 +1223,74 @@ mod tests {
     use super::*;
     use asm_to_binary::riscv::rv64i::{Beq, Jal};
     use asm_to_binary::traits::Instruction as _;
+
+    #[test]
+    fn memory_input_accepts_optional_prefix_and_rejects_bad_addresses() {
+        assert_eq!(parse_address(" 0XfF "), Some(255));
+        assert_eq!(parse_address("ff"), Some(255));
+        for text in ["0x", "+1", "xyz", "10000000000000000"] {
+            assert_eq!(parse_address(text), None);
+        }
+    }
+
+    #[test]
+    fn memory_word_requires_eight_readable_bytes_across_pages() {
+        let bytes = memory_window(0xffc, 12, |va| (va < 0x1000).then_some(va), |_| Some(0));
+        assert_eq!(&bytes[..4], &[Some(0); 4]);
+        assert_eq!(decode_word(&bytes), None);
+        let mapped = memory_window(0xffc, 12, Some, |a| {
+            (a != 0x1004).then_some(u8::from(a >= 0x1000))
+        });
+        assert_eq!(decode_word(&mapped), Some(0x01010101_00000000));
+        assert_eq!(decode_word(&mapped[1..]), None);
+        let end = memory_window(u64::MAX - 3, 12, Some, |_| Some(0));
+        assert_eq!(end.len(), 4);
+        assert_eq!(decode_word(&end), None);
+    }
+
+    #[test]
+    fn memory_jump_releases_previous_context() {
+        let mut view = MemoryViewState::default();
+        view.reveal_process(3, 0x1000, 0x4010);
+        view.select(0x4012);
+        assert_eq!(view.process, Some((3, 0x1000)));
+        assert_eq!(view.anchor, 0x4010);
+        view.reveal_physical(0x80000000);
+        assert!(view.physical && view.process.is_none());
+        view.follow_register(2, 0x4010);
+        assert!(!view.physical && view.process.is_none());
+        view.select(0x4011);
+        assert_eq!(view.follow, None);
+    }
+
+    #[test]
+    fn memory_navigation_crosses_rows_and_windows() {
+        let mut view = MemoryViewState::default();
+        view.follow_register(2, 0x401f);
+        view.move_selection(1, 16);
+        assert_eq!(view.addr, 0x4020);
+        assert_eq!(view.addr_text, "4020");
+        assert_eq!(view.anchor, 0x401f);
+        assert_eq!(view.follow, None);
+        view.move_selection(-8, 8);
+        assert_eq!(view.addr, 0x4018);
+
+        view.reveal_process(3, 0x1000, 0x4000);
+        view.move_selection(-1, 16);
+        assert_eq!(view.anchor, 0x3fff);
+        assert_eq!(view.process, Some((3, 0x1000)));
+        view.set_addr(0x4000);
+        view.move_selection(i64::try_from(MEM_WINDOW).expect("window fits"), 16);
+        assert_eq!(view.anchor, 0x4200);
+        assert_eq!(view.addr, 0x4200);
+
+        view.set_addr(0);
+        view.move_selection(-16, 16);
+        assert_eq!(view.addr, 0);
+        view.set_addr(u64::MAX);
+        view.move_selection(1, 16);
+        assert_eq!(view.addr, u64::MAX);
+    }
 
     #[test]
     fn disassembly_formats_jal_with_absolute_target() {

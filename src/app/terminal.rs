@@ -298,7 +298,7 @@ impl FullStackApp {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
             }
             if !focused {
-                hint_pill(ui, rect, "click to type into the guest");
+                hint_pill(ui, rect, "Click to type into the guest");
             }
         }
     }
@@ -366,57 +366,50 @@ impl FullStackApp {
                 ui,
                 &mut self.terminal.active,
                 TerminalKind::Output,
-                "output",
+                "Output",
             );
-            terminal_mode_button(ui, &mut self.terminal.active, TerminalKind::Shell, "shell");
+            terminal_mode_button(ui, &mut self.terminal.active, TerminalKind::Shell, "Shell");
             terminal_mode_button(
                 ui,
                 &mut self.terminal.active,
                 TerminalKind::Machine,
-                "machine",
+                "Machine",
             );
             terminal_mode_button(
                 ui,
                 &mut self.terminal.active,
                 TerminalKind::Problems,
-                "problems",
+                "Problems",
             );
             ui.spacing_mut().item_spacing.x = 8.0;
+            let has_detail = match self.terminal.active {
+                TerminalKind::Output | TerminalKind::Problems => true,
+                TerminalKind::Machine => self.live.is_some(),
+                TerminalKind::Shell => false,
+            };
+            if has_detail {
+                ui.separator();
+            }
             if self.terminal.active == TerminalKind::Machine
                 && let Some(live) = &self.live
             {
-                ui.label(theme::mono(
-                    "\u{00B7}",
-                    metrics::STATUS_TEXT_SIZE,
-                    theme::TEXT_FAINT,
-                ));
                 let (label, color) = super::machine_dock::state_style(&live.state);
-                ui.label(theme::mono(label, metrics::STATUS_TEXT_SIZE, color));
+                ui.label(theme::ui(label, color));
             }
             if self.terminal.active == TerminalKind::Output {
-                ui.label(theme::mono(
-                    "\u{00B7}",
-                    metrics::STATUS_TEXT_SIZE,
-                    theme::TEXT_FAINT,
-                ));
-                ui.label(theme::label(self.terminal.title()));
+                ui.label(theme::ui(self.terminal.title(), theme::TEXT_DIM));
                 if let Some((text, color)) = status {
-                    ui.label(theme::mono(text, metrics::STATUS_TEXT_SIZE, color));
+                    ui.label(theme::ui(text, color));
                 }
             }
             if self.terminal.active == TerminalKind::Problems {
-                ui.label(theme::mono(
-                    "\u{00B7}",
-                    metrics::STATUS_TEXT_SIZE,
-                    theme::TEXT_FAINT,
-                ));
                 let (errors, warnings) = self
                     .stage_cache
                     .as_ref()
                     .map(|cache| super::diagnostics::count_levels(&cache.result.diagnostics))
                     .unwrap_or((0, 0));
                 let (text, color) = match (errors, warnings) {
-                    (0, 0) => ("no problems".to_owned(), theme::TEXT_FAINT),
+                    (0, 0) => ("No problems".to_owned(), theme::TEXT_FAINT),
                     (e, 0) => (super::diagnostics::tally(e as u64, "error"), theme::DANGER),
                     (0, w) => (
                         super::diagnostics::tally(w as u64, "warning"),
@@ -431,7 +424,7 @@ impl FullStackApp {
                         theme::DANGER,
                     ),
                 };
-                ui.label(theme::mono(text, metrics::STATUS_TEXT_SIZE, color));
+                ui.label(theme::ui(text, color));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(metrics::PANEL_INSET_X);
@@ -447,7 +440,7 @@ impl FullStackApp {
         ui.painter()
             .set(band, egui::Shape::rect_filled(strip, 0.0, theme::CHROME));
         if close {
-            self.terminal_open = false;
+            self.set_terminal_visible(false);
         }
     }
 
@@ -483,9 +476,8 @@ impl FullStackApp {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         ui.set_min_width(content_rect.width());
                         if diags.is_empty() {
-                            ui.label(theme::mono(
+                            ui.label(theme::ui(
                                 "No problems in the active build target.",
-                                metrics::STATUS_TEXT_SIZE,
                                 theme::TEXT_FAINT,
                             ));
                         }
@@ -694,16 +686,16 @@ fn terminal_mode_button(
 }
 
 fn hint_pill(ui: &egui::Ui, area: egui::Rect, text: &str) {
-    let font = egui::FontId::monospace(metrics::STATUS_TEXT_SIZE);
+    let font = egui::FontId::proportional(theme::UI_TEXT_SIZE);
     let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, theme::TEXT_DIM));
     let pad = egui::vec2(8.0, 4.0);
     let max = area.right_bottom() - egui::vec2(8.0, 8.0);
     let pill = egui::Rect::from_min_max(max - galley.size() - 2.0 * pad, max);
     let painter = ui.painter();
-    painter.rect_filled(pill, 0.0, theme::SURFACE);
+    painter.rect_filled(pill, theme::RADIUS, theme::SURFACE);
     painter.rect_stroke(
         pill,
-        egui::CornerRadius::ZERO,
+        theme::RADIUS,
         egui::Stroke::new(1.0, theme::HAIRLINE),
         egui::StrokeKind::Inside,
     );

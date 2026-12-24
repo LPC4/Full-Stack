@@ -13,6 +13,7 @@ fn content_type(path: &Path) -> &'static str {
         Some("json") => "application/json",
         Some("svg") => "image/svg+xml",
         Some("woff2") => "font/woff2",
+        Some("ttf") => "font/ttf",
         // Anything else makes instantiateStreaming reject the module.
         Some("wasm") => "application/wasm",
         Some("png" | "ico") => "image/png",

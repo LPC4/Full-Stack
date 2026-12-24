@@ -111,8 +111,7 @@ fn home_href(root: &str) -> &str {
     if root.is_empty() { "./" } else { root }
 }
 
-fn product_header(config: &Config, guide_title: &str, guide_home: &str, site_root: &str) -> String {
-    let brand = guide_title.strip_suffix(" Guide").unwrap_or(guide_title);
+fn product_header(config: &Config, guide_home: &str, site_root: &str) -> String {
     let repo_link = config
         .repo_url
         .as_deref()
@@ -124,14 +123,11 @@ fn product_header(config: &Config, guide_title: &str, guide_home: &str, site_roo
     format!(
         r#"<header class="topbar">
 <button class="menu-toggle" type="button" aria-controls="sidebar" aria-label="Toggle chapters" aria-expanded="false"><span></span></button>
-<a class="brand" href="{guide_home}">{brand}</a>
-<nav class="products" aria-label="Full-Stack">
-<span aria-current="true">Guide</span>
-<a class="ide" href="{site_root}" title="Open the browser IDE">IDE</a>
-</nav>
+<a class="brand" href="{guide_home}" title="Guide home">Full stack</a>
+<nav class="surfaces" aria-label="Full stack"><a href="{guide_home}" aria-current="true">Guide</a><a class="ide" href="{site_root}" target="_blank" rel="noopener" title="Switch to the IDE tab">IDE</a></nav>
 <div class="topbar-right">
-{THEME_TOGGLE}
 {repo_link}
+{THEME_TOGGLE}
 </div>
 </header>"#
     )
@@ -171,7 +167,7 @@ pub fn build(config: &Config, pages: &[Page], index: usize, rendered: &Rendered)
         .map(|page| nav_link(page, current, "next"))
         .unwrap_or_default();
 
-    let header = product_header(config, &guide_title, guide_home, &site_root);
+    let header = product_header(config, guide_home, &site_root);
 
     format!(
         r##"<!DOCTYPE html>
@@ -183,6 +179,7 @@ pub fn build(config: &Config, pages: &[Page], index: usize, rendered: &Rendered)
 <meta name="description" content="{description}">{author}
 <link rel="canonical" href="{canonical}">
 <link rel="icon" href="{guide_root}theme/favicon.png" type="image/png"><link rel="icon" href="{guide_root}theme/favicon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="{guide_root}theme/favicon.png">
+<link rel="preload" href="{guide_root}theme/Inter.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="{guide_root}theme/guide.css">
 <script>
   // Applied before paint so a stored theme never flashes the wrong colors.
@@ -260,7 +257,9 @@ mod tests {
         assert!(html.contains(r#"class="brand" href="../../""#));
         assert!(html.contains("href=\"../../cpu/\""));
         assert!(html.contains("href=\"../../\""));
-        assert!(html.contains("href=\"../../../\" title=\"Open the browser IDE\""));
+        assert!(html.contains(r#"class="ide" href="../../../" target="_blank" rel="noopener""#));
+        assert!(intro.contains(r#"<a href="./" aria-current="true">Guide</a>"#));
+        assert!(intro.contains(r#"class="ide" href="../" target="_blank" rel="noopener""#));
         assert!(html.contains("rel=\"canonical\" href=\"../../cpu/registers/\""));
         assert!(!html.contains("href=\"index.html\""));
         assert!(!html.contains("href=\"../../cpu/registers/index\""));

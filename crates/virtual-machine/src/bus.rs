@@ -391,33 +391,25 @@ impl SystemBus {
     pub fn peek_bytes_raw(&self, addr: u64, len: usize) -> Vec<u8> {
         (0..len as u64)
             .map(|i| {
-                let a = addr + i;
-                match a {
-                    a if a >= UART_BASE && a <= UART_END => {
-                        self.uart.peek_byte(a - UART_BASE).unwrap_or(0)
-                    }
-                    a if a >= CLINT_BASE && a <= CLINT_END => {
-                        // CLINT does not support byte access; return 0 for debug.
-                        0
-                    }
-                    a if a >= PLIC_BASE && a <= PLIC_END => {
-                        // PLIC does not support byte access; return 0 for debug.
-                        0
-                    }
-                    a if a >= FB_BASE && a <= FB_END => self
-                        .framebuffer
-                        .pixels()
-                        .get((a - FB_BASE) as usize)
-                        .copied()
-                        .unwrap_or(0),
-                    // Keyboard DATA reads have a pop side effect; never touch from
-                    // the debug peek path.
-                    a if a >= KBD_BASE && a <= KBD_END => 0,
-                    a if a >= ROM_BASE && a <= ROM_END => self.rom.peek_byte(a).unwrap_or(0),
-                    _ => self.l1_cache.peek_byte_raw(a).unwrap_or(0),
-                }
+                addr.checked_add(i)
+                    .and_then(|a| self.debug_byte(a))
+                    .unwrap_or(0)
             })
             .collect()
+    }
+
+    pub(crate) fn debug_byte(&self, a: u64) -> Option<u8> {
+        match a {
+            UART_BASE..=UART_END => self.uart.peek_byte(a - UART_BASE),
+            CLINT_BASE..=CLINT_END | PLIC_BASE..=PLIC_END | KBD_BASE..=KBD_END => None,
+            FB_BASE..=FB_END => self
+                .framebuffer
+                .pixels()
+                .get((a - FB_BASE) as usize)
+                .copied(),
+            ROM_BASE..=ROM_END => self.rom.peek_byte(a),
+            _ => self.l1_cache.peek_byte_raw(a),
+        }
     }
 
     /// Borrow the framebuffer's pixel buffer for display.

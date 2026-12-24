@@ -11,21 +11,16 @@ impl FullStackApp {
             .unwrap_or((0, 0));
         ui.horizontal_centered(|ui| {
             ui.add_space(metrics::PANEL_TOP_PADDING);
-            // Left side carries only transient feedback (faults, action results).
-            if let Some(message) = &self.status_message {
-                ui.label(theme::label(message));
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(metrics::PANEL_INSET_X);
-                let color = if self.terminal_open {
+                let color = if self.terminal_visible() {
                     theme::ELECTRIC
                 } else {
                     theme::TEXT_DIM
                 };
                 let switch = ui.add(
-                    egui::Button::new(theme::mono(
-                        format!("{} terminal", theme::icons::TERMINAL),
-                        metrics::STATUS_TEXT_SIZE,
+                    egui::Button::new(theme::ui(
+                        format!("{} Terminal", theme::icons::TERMINAL),
                         color,
                     ))
                     .frame(false),
@@ -34,7 +29,7 @@ impl FullStackApp {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 if switch.clicked() {
-                    self.terminal_open = !self.terminal_open;
+                    self.set_terminal_visible(!self.terminal_visible());
                 }
 
                 if let Some((line, col)) = self.cursor_pos {
@@ -51,9 +46,8 @@ impl FullStackApp {
                 let dirty = self.workspace.dirty_documents().count();
                 if dirty > 0 {
                     let chip = ui.add(
-                        egui::Button::new(theme::mono(
+                        egui::Button::new(theme::ui(
                             format!("\u{25CF} {dirty} unsaved"),
-                            metrics::STATUS_TEXT_SIZE,
                             theme::WARNING,
                         ))
                         .frame(false),
@@ -62,15 +56,17 @@ impl FullStackApp {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
                     if chip
-                        .on_hover_text(theme::mono(
-                            "save all",
-                            metrics::STATUS_TEXT_SIZE,
-                            theme::TEXT,
-                        ))
+                        .on_hover_text(theme::ui("Save all", theme::TEXT))
                         .clicked()
                     {
                         self.save_all_documents();
                     }
+                }
+                if let Some(message) = &self.status_message {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(theme::ui(message, theme::TEXT_DIM)).truncate())
+                            .on_hover_text(message);
+                    });
                 }
             });
         });
@@ -97,21 +93,15 @@ impl FullStackApp {
         } else {
             theme::WARNING
         };
-        let chip = ui.add(
-            egui::Button::new(theme::mono(text, metrics::STATUS_TEXT_SIZE, color)).frame(false),
-        );
+        let chip = ui.add(egui::Button::new(theme::ui(text, color)).frame(false));
         if chip.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if chip
-            .on_hover_text(theme::mono(
-                "show problems",
-                metrics::STATUS_TEXT_SIZE,
-                theme::TEXT,
-            ))
+            .on_hover_text(theme::ui("Show problems", theme::TEXT))
             .clicked()
         {
-            self.terminal_open = true;
+            self.set_terminal_visible(true);
             self.terminal.set_active_problems();
         }
     }

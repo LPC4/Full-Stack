@@ -99,6 +99,7 @@ pub struct ProcessInfo {
     pub page_root: u64,
     pub fb_mapped: bool,
     pub sp: u64,
+    pub sp_is_live: bool,
     pub fp: u64,
 }
 
@@ -129,6 +130,7 @@ pub fn capture(vm: &VirtualMachine, sym: &OsSymbols) -> Vec<ProcessInfo> {
         page_root: rd(pa + PCB_OFF_PAGE_ROOT),
         fb_mapped: rd(pa + PCB_OFF_FB_MAPPED) != 0,
         sp: rd(pa + PCB_OFF_TF_SP),
+        sp_is_live: false,
         fp: rd(pa + PCB_OFF_TF_FP),
     };
 
@@ -172,6 +174,7 @@ pub fn capture(vm: &VirtualMachine, sym: &OsSymbols) -> Vec<ProcessInfo> {
         let live_sp = vm.peek_reg(2);
         if in_user_stack(live_sp) {
             running.sp = live_sp;
+            running.sp_is_live = true;
             let live_fp = vm.peek_reg(8);
             if in_user_stack(live_fp) {
                 running.fp = live_fp;
@@ -180,36 +183,6 @@ pub fn capture(vm: &VirtualMachine, sym: &OsSymbols) -> Vec<ProcessInfo> {
     }
 
     procs
-}
-
-// Software Sv39 walk at `root_pa`: the MMU's own translate is TLB-bound to the
-// current satp, so it cannot resolve a non-running process's address space.
-fn translate_sv39(vm: &VirtualMachine, root_pa: u64, va: u64) -> Option<u64> {
-    let rd = |pa: u64| -> u64 {
-        let bytes = vm.peek_bytes_raw(pa, 8);
-        u64::from_le_bytes(bytes.try_into().unwrap_or([0u8; 8]))
-    };
-    const PPN_MASK: u64 = (1u64 << 44) - 1;
-    let mut table = root_pa;
-    // Three levels: 2, 1, 0. Each contributes 9 VPN bits; offset is bits 11:0.
-    for level in (0..3).rev() {
-        let shift = 12 + 9 * level;
-        let vpn = (va >> shift) & 0x1ff;
-        let pte = rd(table + vpn * 8);
-        if pte & 1 == 0 {
-            return None; // PTE invalid.
-        }
-        let readable = (pte >> 1) & 1 != 0;
-        let executable = (pte >> 3) & 1 != 0;
-        let ppn = (pte >> 10) & PPN_MASK;
-        if readable || executable {
-            // Leaf: combine the page PPN with the in-page (or in-superpage) offset.
-            let page_off_mask = (1u64 << shift) - 1;
-            return Some((ppn << 12) | (va & page_off_mask));
-        }
-        table = ppn << 12; // Descend to the next level.
-    }
-    None
 }
 
 /// Walk the selected process's stack from `sp` up to `USER_STACK_BASE`, decoding
@@ -221,7 +194,7 @@ pub fn capture_stack(vm: &VirtualMachine, p: &ProcessInfo) -> Vec<StackWord> {
     }
     let mut va = p.sp;
     while va < USER_STACK_BASE && out.len() < MAX_STACK_WORDS {
-        let (value, mapped) = match translate_sv39(vm, p.page_root, va) {
+        let (value, mapped) = match vm.debug_translate_sv39(p.page_root, va) {
             Some(pa) => {
                 let bytes = vm.peek_bytes_raw(pa, 8);
                 (

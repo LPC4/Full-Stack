@@ -28,6 +28,7 @@ type Highlighter = fn(&egui::Style, &str) -> LayoutJob;
 #[derive(Default)]
 struct SourceDebug {
     current_line: Option<usize>,
+    inspecting: bool,
     breakpoints: Vec<usize>,
 }
 
@@ -51,6 +52,7 @@ impl FullStackApp {
         breakpoints.dedup();
         SourceDebug {
             current_line: None,
+            inspecting: false,
             breakpoints,
         }
     }
@@ -92,10 +94,6 @@ impl FullStackApp {
     }
 
     pub(super) fn editor(&mut self, ui: &mut egui::Ui) {
-        if self.settings_open {
-            self.settings_page(ui);
-            return;
-        }
         if !self.editor_tabs(ui) {
             self.cursor_pos = None;
             chrome::centered_hint(ui, "Open a file from the Explorer to begin.");
@@ -289,35 +287,8 @@ impl FullStackApp {
         }
     }
 
-    // Runtime console and framebuffer deliberately live elsewhere.
-    fn debugger_surface(&mut self, ui: &mut egui::Ui) {
-        use super::debug_view::DebugView;
-        ui.add_space(metrics::PANEL_HEADER_PAD_Y);
-        ui.horizontal(|ui| {
-            ui.add_space(metrics::PANEL_INSET_X);
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (view, label) in [
-                (DebugView::Code, "code"),
-                (DebugView::Disasm, "disasm"),
-                (DebugView::Memory, "memory"),
-                (DebugView::Stack, "stack"),
-            ] {
-                if chrome::view_tab(ui, label, self.debug_view == view).clicked() {
-                    self.debug_view = view;
-                }
-            }
-        });
-        chrome::hairline(ui);
-        match self.debug_view {
-            DebugView::Code => self.show_code_follow(ui),
-            DebugView::Disasm => self.show_disasm(ui),
-            DebugView::Memory => self.show_memory(ui),
-            DebugView::Stack => self.show_stack(ui),
-        }
-    }
-
     // Holds the last known location over gaps in the pc-to-line info.
-    fn show_code_follow(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn show_code_follow(&mut self, ui: &mut egui::Ui) {
         let Some(live) = self.live.as_ref() else {
             chrome::centered_hint(ui, "No machine session. Press Run to start one.");
             return;
@@ -333,43 +304,39 @@ impl FullStackApp {
         if here.is_some() {
             self.code_follow = here.clone();
         }
-        let Some((file, line)) = self.code_follow.clone() else {
-            chrome::centered_hint(ui, "No source location yet. Step or pause the machine.");
+        let inspection = self.inspected_instruction();
+        let location = match inspection {
+            Some(address) => live.source_for_pc(address).map(|(f, l)| (f.to_owned(), l)),
+            None => self.code_follow.clone(),
+        };
+        let Some((file, line)) = location else {
+            let hint = if inspection.is_some() {
+                "No source for this address. Open Disassembly or return to the PC."
+            } else {
+                "No source location yet. Step or pause the machine."
+            };
+            chrome::centered_hint(ui, hint);
             return;
         };
 
         ui.add_space(metrics::PANEL_HEADER_PAD_Y);
         ui.horizontal(|ui| {
             ui.add_space(metrics::PANEL_INSET_X);
-            ui.label(theme::label("code"));
             ui.label(theme::mono(
                 format!("{file}:{line}"),
                 metrics::STATUS_TEXT_SIZE,
                 theme::TEXT_DIM,
             ));
-            if here.is_none() {
-                ui.label(theme::mono(
-                    "pc outside source \u{00B7} showing last line",
-                    metrics::STATUS_TEXT_SIZE,
+            if inspection.is_none() && here.is_none() {
+                ui.label(theme::ui(
+                    "The pc has no source here. Showing the last known line.",
                     theme::TEXT_FAINT,
                 ));
             } else if !paused {
-                ui.label(theme::mono(
-                    "pause to step",
-                    metrics::STATUS_TEXT_SIZE,
-                    theme::TEXT_FAINT,
-                ));
+                ui.label(theme::ui("Pause to step", theme::TEXT_FAINT));
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(metrics::PANEL_INSET_X);
-                ui.label(theme::mono(
-                    "read-only \u{00B7} gutter click: breakpoint \u{00B7} ctrl+click: run to",
-                    metrics::STATUS_TEXT_SIZE,
-                    theme::TEXT_FAINT,
-                ));
-            });
         });
-        ui.add_space(metrics::PANEL_HEADER_PAD_Y);
+        ui.add_space(metrics::PANEL_HEADER_PAD_BOTTOM);
         chrome::hairline(ui);
 
         let Some(text) = self.debug_source_text(&file) else {
@@ -378,9 +345,11 @@ impl FullStackApp {
         };
         let mut debug = self.source_debug_for(&file);
         debug.current_line = Some(line as usize);
+        debug.inspecting = inspection.is_some();
         // Scroll only while the followed location is off-screen, latching once
         // it lands so a manual scroll through the file is not fought.
-        let moved = self.code_follow_scrolled.as_ref() != Some(&(file.clone(), line));
+        let viewport = ui.available_size();
+        let moved = self.code_follow_scrolled.as_ref() != Some(&(file.clone(), line, viewport));
         let jump = moved.then(|| super::diagnostics::byte_offset_of_line(&text, line as usize));
         let highlighter = match Self::source_kind_for_path(&file) {
             SourceKind::Hll => Some(full_stack::highlight::highlight_code as Highlighter),
@@ -411,7 +380,7 @@ impl FullStackApp {
             self.run_to_source_line(&file, line);
         }
         if moved && output.jump_landed {
-            self.code_follow_scrolled = Some((file, line));
+            self.code_follow_scrolled = Some((file, line, viewport));
         }
     }
 

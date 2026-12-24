@@ -2,12 +2,12 @@
 //! and a filterable symbol table with line-table summary (Symbols).
 
 use super::FullStackApp;
-use super::widgets::{human_size, section_label, stat_row};
-use crate::app::{chrome, metrics};
+use super::widgets::{code_row, human_size, section_label, stat_row};
+use crate::app::{LaunchMode, chrome, metrics};
 use crate::ui::theme;
 use eframe::egui;
 use full_stack::build::{ImportClosurePolicy, StdlibPolicy};
-use full_stack::session::LiveMachine;
+use full_stack::session::{LiveMachine, MachineState};
 use std::collections::BTreeSet;
 
 const SYMBOL_ROW_CAP: usize = 400;
@@ -31,7 +31,7 @@ impl FullStackApp {
                 stat_row(ui, "stdlib", stdlib_tag(plan.stdlib));
                 stat_row(ui, "modules", closure_tag(plan.import_closure));
                 if !plan.abi_exports.is_empty() {
-                    stat_row(ui, "abi exports", &plan.abi_exports.join(", "));
+                    stat_row(ui, "ABI exports", &plan.abi_exports.join(", "));
                 }
                 if plan.has_source_prelude {
                     stat_row(ui, "prelude", "shared source prelude");
@@ -40,7 +40,7 @@ impl FullStackApp {
                 ui.add_space(metrics::SECTION_GAP);
                 section_label(ui, "units");
                 for unit in &build.artifacts.units {
-                    stat_row(
+                    code_row(
                         ui,
                         &unit.name,
                         &human_size(unit.assembled.total_bytes() as u64),
@@ -62,6 +62,11 @@ impl FullStackApp {
 
     pub(super) fn symbols_pane(&mut self, ui: &mut egui::Ui) {
         let live = self.live.is_some();
+        let link = self.launch_mode == LaunchMode::Debug
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.state == MachineState::Paused);
         chrome::indented(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(theme::label("filter"));
@@ -99,6 +104,7 @@ impl FullStackApp {
             .collect::<BTreeSet<_>>()
             .len();
 
+        let mut inspect = None;
         egui::ScrollArea::vertical()
             .id_salt("symbols_scroll")
             .show(ui, |ui| {
@@ -127,7 +133,40 @@ impl FullStackApp {
                     } else {
                         offset
                     };
-                    stat_row(ui, name, &format!("{addr:08x}"));
+                    if link {
+                        let label = format!("{addr:08x}  {name}");
+                        let is_code = offset < output.text_bytes().len() as u64;
+                        let destination = if is_code { "Code" } else { "Memory" };
+                        chrome::indented(ui, |ui| {
+                            let response = ui.add_sized(
+                                egui::vec2(ui.available_width(), metrics::ROW_HEIGHT),
+                                egui::Button::new(theme::mono(
+                                    label.clone(),
+                                    metrics::LABEL_TEXT_SIZE,
+                                    theme::TEXT,
+                                ))
+                                .right_text(theme::mono(
+                                    destination,
+                                    metrics::STATUS_TEXT_SIZE,
+                                    theme::TEXT_DIM,
+                                ))
+                                .frame(false)
+                                .truncate(),
+                            );
+                            response.widget_info(|| {
+                                egui::WidgetInfo::labeled(
+                                    egui::WidgetType::Button,
+                                    true,
+                                    format!("symbol {name}"),
+                                )
+                            });
+                            if response.on_hover_text(format!("Inspect {label}")).clicked() {
+                                inspect = Some((addr, is_code));
+                            }
+                        });
+                    } else {
+                        code_row(ui, name, &format!("{addr:08x}"));
+                    }
                 }
                 if total > SYMBOL_ROW_CAP {
                     chrome::indented(ui, |ui| {
@@ -139,14 +178,19 @@ impl FullStackApp {
                     });
                 } else if total == 0 {
                     chrome::indented(ui, |ui| {
-                        ui.label(theme::mono(
-                            "no symbols match",
-                            metrics::STATUS_TEXT_SIZE,
-                            theme::TEXT_FAINT,
-                        ));
+                        ui.label(theme::ui("No matching symbols", theme::TEXT_FAINT));
                     });
                 }
             });
+        if let Some((addr, is_code)) = inspect {
+            if is_code {
+                self.inspect_instruction(addr);
+            } else {
+                self.memory_view.reveal_cpu(addr);
+                self.memory_view.reveal_memory = true;
+                self.focus_debugger();
+            }
+        }
     }
 }
 

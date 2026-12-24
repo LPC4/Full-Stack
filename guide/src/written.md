@@ -15,8 +15,8 @@ to build a similar project from scratch.
 
 Throughout these documents there will be multiple code snippets. Complete examples have a Run
 button, so you can modify and execute them directly on the page. You can also open the larger lesson
-programs in [the project's own IDE](https://lpc4.github.io/Full-Stack/) to use the debugger and
-machine inspectors.
+programs in the project's own IDE to use the debugger and machine inspectors. The IDE link in the
+header opens it in a separate tab.
 
 This is written for anyone interested in systems programming. I assume you already know how to code
 and understand concepts like pointers, but not what lives below that level. After this you'll be
@@ -296,22 +296,29 @@ the hardwired `x0`.
 So now t0 contains 55, and since we don't have any way to see a returned value or anything, we'll
 have to inspect the registers. This can be done through the IDE:
 
-1. Boot up [the IDE](https://lpc4.github.io/Full-Stack/). At the top left, click `Files` and pick `lessons`.
+1. Open the IDE using the link in the Guide header. At the top left, click `Files` and pick `Lessons`.
 2. In the file tree, open lesson one:
    [`01_sum/sum.s`](repo:programs/lessons/01_sum/sum.s). It's this exact program, plus a couple of
    extra lines that we'll get to in a moment.
 3. In the top right, select the run configuration `01: sum 1..10`.
 4. Click `Debug`: the machine starts paused on the very first instruction.
-5. Open the Inspect tool in the left rail and pick the `CPU` pane: that's the register file.
+5. Look at `Registers` on the right. Find `t0` and watch it as the loop runs.
 6. Step through the program with the step controls.
 7. When the loop falls through to `done` (one of those extra lines), `t0` reads `37`. The debugger shows registers in hexadecimal, and
    0x37 is 55 in decimal.
 
-Registers are only one view of the machine, the debugger has some more. The `[debug]` tab that
-opened when you clicked `Debug` has four views along the top: `code`, `disasm`, `memory` and
-`stack`. `code` is the one you've been looking at: a read-only copy of the source that follows the
-pc around. Switch to `disasm` and you're looking at the *disassembly*: the instructions as they
-actually sit in memory, one per row, with the address on the left, then the raw 32-bit encoding of
+In the debug tab, choose `Lesson`. It puts `Source` above `Memory`, with registers and
+breakpoints on the right. Drag a tab to the edge of a pane to split it or to the center
+to group them. Double-click a tab to maximize it and click `Restore` to return.
+Right-click a tab to close it.
+Use `Views` to reopen a pane. The `Layout` menu lets you move panes without dragging
+or reset just the current layout. On a narrow screen, switch panes with `Views`.
+
+The `CPU` and `Kernel` layouts have their own arrangements. You can try them without
+losing your place in the lesson. Switch back to `Lesson` for the steps below.
+
+The highlight in the read-only source follows the pc. Switch from `Source` to `Disassembly`
+to see the instructions as they actually sit in memory, one per row, with the address on the left, then the raw 32-bit encoding of
 the instruction, then its decoded form. The arrow in the gutter marks the instruction the pc points
 at, and it moves along as you step.
 
@@ -372,30 +379,47 @@ all the code and data sections placed properly.
 
 This is a good moment to meet the rest of the debugger, because registers alone won't show you an
 array. Load [`02_array_sum/array_sum.s`](repo:programs/lessons/02_array_sum/array_sum.s), run
-configuration `02: sum an array`, and click `debug` again: it's the same idea as the snippet above,
+configuration `02: sum an array`, and click `Debug` again: it's the same idea as the snippet above,
 extended to four elements (10, 20, 30 and 40) and a summing loop.
 
-Stepping one instruction at a time gets old fast, so let's set a *breakpoint*: a marked instruction
-where the machine pauses on its own. Click in the gutter next to the `done` line (a dot appears
-there) and press resume (F5). The machine now runs at full speed and stops the moment the pc reaches
-that instruction, with the finished sum sitting in `t0`. ctrl+clicking a line's gutter or a
-disassembly row runs to it once without leaving a dot behind, and the `Debugger` panel on the right
-keeps a list of all breakpoints, where you can add one by typing a label name like `done` (or
-`done+0x8` for an offset past it) and clear them all at once. That panel also has a bulk `step`
-control that steps N lines, instructions or cycles in one click, which beats spamming the step
-button when you want to land somewhere a hundred instructions away. The remaining step buttons (step
-over, into, out) are about function calls, so just use step over by default for now.
+Click in the gutter next to `ld t3, 0(t1)` on line 18. The dot marks a *breakpoint*.
+Press Resume (F5). The machine pauses just before the load, so we can see where the
+first element comes from.
 
-To see the array itself, switch the `[debug]` tab to its `memory` view. It shows a page of memory as
-raw bytes: each row is 16 bytes, printed in hex on the left and as ASCII characters on the right.
-The address field at the top picks where to look, and the `pc` and `sp` chips jump to the program
-counter and the stack pointer. So: step past the `la t1, array` line, read the address out of `t1`
-in the CPU pane, and type it into the address field. There's your array. (The `va`/`pa` toggle next
-to the field switches between virtual and physical addresses; our programs don't use virtual memory
-yet, so both read the same bytes, and you can ignore it until we get to operating systems.) We'll go
-over the `stack` view later.
+1. Click `t1` in Registers. Memory follows that register and highlights the exact byte
+   at its address. Look for the bright blue byte. The next seven bytes have a lighter highlight.
+2. The first eight bytes starting there are `0a 00 00 00 00 00 00 00`. That's 10 in
+   little-endian order. Step over (F10) once. Last step shows `t3` changing from
+   `0x0` to `0xa`. The source highlight has moved to the next instruction, the add.
+3. Step twice more. First `t0` gets the sum so far. Then `t1` advances eight bytes
+   and Memory follows it to `14`, or 20 in decimal. Click `Pin address` to keep
+   looking at this element as the loop continues. Right-click a register to copy its hex value.
+4. Click the breakpoint dot again to remove it. Enter `done` in the breakpoint field
+   on the right and click `Add`. Click the new row to inspect the end of the loop.
+   The amber highlight shows what you're looking at. Check `pc` in Registers to see
+   where the CPU is still paused. Click `Back to PC`, then resume. The finished sum
+   in `t0` is `0x64`, or 100.
 
-While you're in there, look at the `disasm` view: where the source reads `la t1, array`, the machine
+While paused, you can also click a frame in Call Stack or open Symbols from Views.
+Code symbols take you to the instruction in Source or Disassembly. Click a data symbol
+like `array` to see its bytes in Memory. To remove a breakpoint from the list, click
+the cross at the end of its row.
+
+You can also enter a label with an offset like `done+0x8`. Ctrl+click a source gutter
+or disassembly row to run there once. The step unit menu in the toolbar lets you
+step several lines, instructions or cycles at once. On smaller screens, open `Step`.
+
+Click any byte in Memory and use the arrow keys to move by byte or row.
+The `u64 LE` line reads eight bytes
+from there as a little-endian integer and shows it in hex and decimal. Try the second
+byte of the first element. Why is the result so much bigger than 10?
+
+You can also type a hex address with or without `0x`, or jump to `pc` or `sp`.
+The `VA` and `PA` buttons
+switch between virtual and physical addresses. These programs don't use virtual memory
+yet, so both show the same bytes. We'll come back to this when we get to operating systems.
+
+While you're here, look at `Disassembly`. Where the source reads `la t1, array`, the machine
 reads `auipc` and `addi`. `la` turns out to be a pseudo-instruction too, the assembler builds the
 address out of two real instructions. We'll see why in the next section.
 
@@ -686,8 +710,7 @@ and hands the frame back, just like before. Notice that `-24(fp)` names the same
 through, even with a call running in the middle.
 
 Now run it. The run configuration opens straight into the debugger with a breakpoint on `fact`, so
-you land on the very first call. Open the `stack` view (it sits next to `code`, `disasm`, and
-`memory`): it draws the live stack from the top down to `sp`, one 8-byte slot per row. Each frame
+you land on the very first call. Open `Stack` next to `Memory`. It draws the live stack from the top down to `sp`, one 8-byte slot per row. Each frame
 gets a header with the function's name and its size, the saved `ra` and saved `fp` are labelled, the
 local shows up as `local` (and reads `(unused)` until it's actually been written), and the `fp` and
 `sp` arrows mark the current frame. Continue past the breakpoint, or use *step into* to follow each
@@ -726,7 +749,7 @@ and the result of the first `square` have to survive a call, so both get a slot.
 The template is
 [`05_stack_frames/sum_of_squares_template.s`](repo:programs/lessons/05_stack_frames/sum_of_squares_template.s),
 run configuration `05.2 (template): sum of squares`, again in the
-[browser IDE](https://lpc4.github.io/Full-Stack/). It gives you `_start`, `square`, and a `sos`
+browser IDE. It gives you `_start`, `square`, and a `sos`
 split into four commented steps to fill in, with the frame plan written out in the comments above
 it:
 
@@ -1416,7 +1439,7 @@ To watch it happen, open the [example](repo:programs/lessons/08_hll/compiler_pip
 `build`. The spine on the left lights up, and its buttons let you inspect the HLL, IR, assembly and
 final ELF.
 
-Then click `debug`, switch to `disasm`, select `instr` and keep the step count at `1`. Execution
+Then click `Debug`, switch to `Disassembly`, select `instr` in the step menu and keep the step count at `1`. Execution
 begins in `_start`, which belongs to the standard library. Keep stepping and you will see it call
 `main`, where the instructions from our HLL file calculate `1 + 1`. When `main` returns, `a0`
 contains `2` and execution moves back into the standard library, which uses that value to stop the

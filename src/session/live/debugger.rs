@@ -43,6 +43,16 @@ impl LiveMachine {
         self.vm.debug_translate(vaddr)
     }
 
+    /// Translate a saved process address using its physical Sv39 root.
+    pub fn translate_sv39(&self, root_pa: u64, vaddr: u64) -> Option<u64> {
+        self.vm.debug_translate_sv39(root_pa, vaddr)
+    }
+
+    /// Read a physical byte without device side effects, if available.
+    pub fn peek_physical_byte(&self, pa: u64) -> Option<u8> {
+        self.vm.peek_physical_byte(pa)
+    }
+
     /// Registers before the last step, for delta highlighting.
     pub fn prev_step_registers(&self) -> Option<&RegisterSnapshot> {
         self.prev_step_regs.as_ref()

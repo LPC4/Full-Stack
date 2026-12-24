@@ -68,7 +68,9 @@ impl FullStackApp {
             format!("fsc run {run_target}")
         };
         self.terminal.start("Run", command);
-        self.terminal_open = self.settings.open_terminal_on_run;
+        if !debug {
+            self.terminal_open = self.settings.open_terminal_on_run;
+        }
 
         if let Some(root) = self.config_root(&config)
             && self.workspace.open_document(root).is_ok()
@@ -132,6 +134,9 @@ impl FullStackApp {
                     self.terminal.push(ConsoleStream::Error, err.to_string());
                 }
             },
+        }
+        if self.live.is_none() && self.settings.open_terminal_on_run {
+            self.terminal_open = true;
         }
     }
 
@@ -297,13 +302,13 @@ impl FullStackApp {
         if let Some(live) = &mut self.live {
             live.pause();
         }
-        // Source-mapped sessions land on the pc-following Code view; images
-        // without a line table fall back to the disassembly.
-        self.debug_view = if self.live.as_ref().is_some_and(LiveMachine::has_line_table) {
-            debug_view::DebugView::Code
-        } else {
-            debug_view::DebugView::Disasm
-        };
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|live| !live.has_line_table())
+        {
+            self.debug_workspace.show_disassembly();
+        }
         self.focus_debugger();
         self.terminal.push(
             ConsoleStream::Info,
@@ -401,6 +406,7 @@ impl FullStackApp {
         }
         self.debugger_open = true;
         self.main_surface = MainSurface::Debugger;
+        self.layout.compact_tool_open = false;
         self.settings_open = false;
     }
 
@@ -411,6 +417,7 @@ impl FullStackApp {
     }
 
     pub(super) fn open_session_surfaces(&mut self, debug: bool) {
+        self.layout.compact_tool_open = false;
         self.settings_open = false;
         self.screen_visible = None;
         // A fresh session starts pinned to "now" so the scrubber tracks the end.
@@ -422,10 +429,9 @@ impl FullStackApp {
         } else {
             MainSurface::Document
         };
-        // Debugging reads on the left: bring the inspector's session data up.
         if debug {
             self.tool = Tool::Inspect;
-            self.inspector.pane = inspector::InspectorPane::CallStack;
+            self.inspector.pane = inspector::InspectorPane::Cpu;
         }
     }
 
@@ -507,11 +513,11 @@ impl FullStackApp {
 
     // Valid only while the buffer matches the compiled source (edits clear the stage cache).
     pub(super) fn reset_machine_views(&mut self) {
-        self.debug_view = debug_view::DebugView::Disasm;
+        self.memory_view = debug_view::MemoryViewState::default();
         self.dismiss_session_surfaces();
         self.inspector.clear_session();
         self.code_follow = None;
-        self.code_follow_scrolled = None;
+        self.clear_instruction_selection();
     }
 
     pub(super) fn machine_alive(&self) -> bool {

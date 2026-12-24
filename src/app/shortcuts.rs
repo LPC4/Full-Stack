@@ -8,6 +8,10 @@ impl FullStackApp {
         if self.guest_input_active() && ui.input(|i| i.modifiers.command || i.modifiers.ctrl) {
             return;
         }
+        if self.settings_open && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::W)) {
+            self.settings_open = false;
+            return;
+        }
         if ui.input(|i| i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::S)) {
             self.save_all_documents();
         } else if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) {
@@ -41,7 +45,8 @@ impl FullStackApp {
             }
         }
         // F9: toggle a breakpoint on the editor's caret line.
-        if ui.input(|i| i.key_pressed(egui::Key::F9))
+        if !self.settings_open
+            && ui.input(|i| i.key_pressed(egui::Key::F9))
             && let (Some((line, _)), Some(path)) = (self.cursor_pos, self.active_path())
         {
             self.toggle_source_breakpoint(path.as_str(), line);
@@ -68,7 +73,7 @@ impl FullStackApp {
             }
         }
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::J)) {
-            self.terminal_open = !self.terminal_open;
+            self.set_terminal_visible(!self.terminal_visible());
         }
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::W)) {
             match self.main_surface {
@@ -77,9 +82,13 @@ impl FullStackApp {
             }
         }
         if ui.input(|i| i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::F)) {
+            self.settings_open = false;
+            self.layout.compact_tool_open = true;
             self.tool = Tool::Search;
             self.search.request_focus();
         } else if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
+            self.settings_open = false;
+            self.layout.compact_tool_open = false;
             self.find.request_open();
         }
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::P)) {
@@ -95,6 +104,6 @@ impl FullStackApp {
 
     pub(super) fn guest_input_active(&self) -> bool {
         let alive = self.live.as_ref().is_some_and(|live| live.state.is_alive());
-        alive && self.terminal_open && self.terminal.active == TerminalKind::Machine
+        alive && self.terminal_visible() && self.terminal.active == TerminalKind::Machine
     }
 }

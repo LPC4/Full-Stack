@@ -1,9 +1,11 @@
 //! VM-backed panes: the call stack, the register file, the pipeline feed, and
 //! the cache grid. Memory and disassembly live on the debugger surface.
 
-use super::widgets::{cache_bytes, capture_due, percent, rate_str, section_label, stat_row};
-use super::{FullStackApp, InspectorPane};
-use crate::app::{chrome, metrics};
+use super::FullStackApp;
+use super::widgets::{
+    cache_bytes, capture_due, code_row, percent, rate_str, section_label, stat_row,
+};
+use crate::app::{LaunchMode, chrome, metrics};
 use crate::ui::theme;
 use eframe::egui;
 use egui::{Align2, FontId, Sense, pos2, vec2};
@@ -94,7 +96,7 @@ impl CacheLevelGrid {
 }
 
 impl FullStackApp {
-    pub(super) fn cpu_pane(&self, ui: &mut egui::Ui) {
+    pub(super) fn cpu_pane(&mut self, ui: &mut egui::Ui) {
         let (regs, prev) = match &self.live {
             Some(live) => (Some(live.registers()), live.prev_step_registers().cloned()),
             None => (
@@ -104,9 +106,8 @@ impl FullStackApp {
         };
         let Some(regs) = regs else {
             chrome::indented(ui, |ui| {
-                ui.label(theme::mono(
+                ui.label(theme::ui(
                     "No run yet.\nPress Run to capture CPU state.",
-                    metrics::STATUS_TEXT_SIZE,
                     theme::TEXT_FAINT,
                 ));
             });
@@ -122,24 +123,91 @@ impl FullStackApp {
                 }
             })
         });
+        let linked = self.debugger_focused();
+        let inspect_pc = linked
+            && self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.state == MachineState::Paused);
+        if linked {
+            egui::ScrollArea::horizontal()
+                .id_salt("step_delta")
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(metrics::PANEL_INSET_X);
+                        ui.set_height(24.0);
+                        let Some(prev) = &prev else {
+                            ui.label(
+                                egui::RichText::new("Click a register to follow it in Memory")
+                                    .size(12.0)
+                                    .color(theme::TEXT_DIM),
+                            );
+                            return;
+                        };
+                        ui.label(theme::label("Last step"));
+                        if prev.x == regs.x {
+                            ui.label(
+                                egui::RichText::new("No register changes")
+                                    .size(12.0)
+                                    .color(theme::TEXT_DIM),
+                            );
+                        }
+                        for (i, (&old, &new)) in prev.x.iter().zip(&regs.x).enumerate() {
+                            if old != new {
+                                let name = RegisterSnapshot::ABI_NAMES[i];
+                                if ui
+                                    .button(theme::mono(
+                                        format!("{name}  {old:#x} → {new:#x}"),
+                                        metrics::STATUS_TEXT_SIZE,
+                                        theme::ELECTRIC,
+                                    ))
+                                    .clicked()
+                                {
+                                    self.memory_view.follow_register(i, new);
+                                }
+                            }
+                        }
+                    })
+                });
+        }
         egui::ScrollArea::vertical()
             .id_salt("inspect_scroll")
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let pc_changed = prev.as_ref().is_some_and(|p| p.pc != regs.pc);
-                register_row(ui, "pc", regs.pc, true, pc_changed);
+                if register_row(
+                    ui,
+                    "pc",
+                    regs.pc,
+                    true,
+                    pc_changed,
+                    inspect_pc.then_some(false),
+                ) {
+                    self.inspect_instruction(regs.pc);
+                }
                 if let Some(at) = &at {
-                    stat_row(ui, "at", at);
+                    code_row(ui, "at", at);
                 }
                 ui.add_space(metrics::SECTION_GAP);
                 chrome::hairline(ui);
                 ui.add_space(metrics::SECTION_GAP);
-                for (i, value) in regs.x.iter().enumerate() {
-                    let name = RegisterSnapshot::ABI_NAMES[i];
-                    let changed = prev.as_ref().is_some_and(|p| p.x[i] != *value);
-                    // x0 is hardwired zero; keep it dim so live values stand out.
-                    register_row(ui, name, *value, i != 0 && *value != 0, changed);
-                }
+                let columns = if linked && ui.available_width() >= 370.0 {
+                    2
+                } else {
+                    1
+                };
+                ui.columns(columns, |cols| {
+                    for (i, &value) in regs.x.iter().enumerate() {
+                        let name = RegisterSnapshot::ABI_NAMES[i];
+                        let changed = prev.as_ref().is_some_and(|p| p.x[i] != value);
+                        let selected = linked.then_some(self.memory_view.follow == Some(i));
+                        let col = i / (32 / columns);
+                        if register_row(&mut cols[col], name, value, value != 0, changed, selected)
+                        {
+                            self.memory_view.follow_register(i, value);
+                        }
+                    }
+                });
             });
     }
 
@@ -161,15 +229,15 @@ impl FullStackApp {
                     stage_row(ui, name, feed.stages[i]);
                 }
                 let hazard = if feed.stalled {
-                    ("stalled: load-use", theme::WARNING)
+                    ("Stalled: load-use", theme::WARNING)
                 } else if feed.flushed {
-                    ("flushed: mispredict", theme::WARNING)
+                    ("Flushed: mispredict", theme::WARNING)
                 } else {
-                    ("flowing", theme::TEXT_DIM)
+                    ("Flowing", theme::TEXT_DIM)
                 };
                 chrome::indented(ui, |ui| {
                     ui.add_space(metrics::SECTION_GAP);
-                    ui.label(theme::mono(hazard.0, metrics::STATUS_TEXT_SIZE, hazard.1));
+                    ui.label(theme::ui(hazard.0, hazard.1));
                 });
 
                 ui.add_space(metrics::SECTION_GAP);
@@ -181,7 +249,7 @@ impl FullStackApp {
                 stat_row(ui, "retired", &stats.insns_retired.to_string());
                 stat_row(
                     ui,
-                    "ipc",
+                    "IPC",
                     &format!("{:.3}", stats.insns_retired as f64 / cycles),
                 );
                 stat_row(
@@ -245,10 +313,7 @@ impl FullStackApp {
 
     // Recomputed only while the Caches pane shows (`get_cache_snapshots` clones
     // every line); throttled while running, exact while paused.
-    pub(in crate::app) fn refresh_cache_grid(&mut self, now: f64) {
-        if self.inspector.pane != InspectorPane::Caches {
-            return;
-        }
+    pub(super) fn refresh_cache_grid(&mut self, now: f64) {
         let Some(live) = &self.live else {
             self.inspector.cache_grid = None;
             return;
@@ -287,6 +352,7 @@ impl FullStackApp {
             return;
         }
         let frames = live.call_stack(STACK_FRAMES_MAX);
+        let linked = self.launch_mode == LaunchMode::Debug;
         let mut jump = None;
         egui::ScrollArea::vertical()
             .id_salt("call_stack_scroll")
@@ -302,15 +368,17 @@ impl FullStackApp {
                     let loc = live
                         .source_for_pc(probe)
                         .map(|(file, line)| (file.to_owned(), line));
-                    if frame_row(ui, i, &symbol, loc.as_ref())
-                        && let Some((file, line)) = loc
-                    {
-                        jump = Some((file, line));
+                    if frame_row(ui, i, &symbol, loc.as_ref(), linked) {
+                        jump = Some((probe, loc));
                     }
                 }
             });
-        if let Some((file, line)) = jump {
-            self.jump_to_source(&file, line as usize);
+        if let Some((probe, loc)) = jump {
+            if linked {
+                self.inspect_instruction(probe);
+            } else if let Some((file, line)) = loc {
+                self.jump_to_source(&file, line as usize);
+            }
         }
     }
 }
@@ -323,13 +391,19 @@ pub(crate) fn frame_symbol(name: &str) -> &str {
     name.strip_suffix("__entry").unwrap_or(name)
 }
 
-fn frame_row(ui: &mut egui::Ui, index: usize, symbol: &str, loc: Option<&(String, u32)>) -> bool {
+fn frame_row(
+    ui: &mut egui::Ui,
+    index: usize,
+    symbol: &str,
+    loc: Option<&(String, u32)>,
+    linked: bool,
+) -> bool {
     let (rect, resp) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), metrics::ROW_HEIGHT),
         egui::Sense::click(),
     );
     let painter = ui.painter_at(rect);
-    let clickable = loc.is_some();
+    let clickable = linked || loc.is_some();
     if resp.hovered() && clickable {
         painter.rect_filled(rect, 0.0, theme::SURFACE_ALT);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -368,7 +442,14 @@ fn frame_row(ui: &mut egui::Ui, index: usize, symbol: &str, loc: Option<&(String
 }
 
 // A click copies bare hex, pasteable into the memory view's address field.
-fn register_row(ui: &mut egui::Ui, name: &str, value: u64, live: bool, changed: bool) {
+fn register_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    value: u64,
+    live: bool,
+    changed: bool,
+    selected: Option<bool>,
+) -> bool {
     let width = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(width, metrics::ROW_HEIGHT), Sense::click());
     let painter = ui.painter_at(rect);
@@ -387,9 +468,13 @@ fn register_row(ui: &mut egui::Ui, name: &str, value: u64, live: bool, changed: 
         FontId::monospace(metrics::LABEL_TEXT_SIZE),
         theme::TEXT_DIM,
     );
+    let linked = selected.is_some();
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Register {name}"))
+    });
     let copied_id = ui.id().with(("reg_copied", name));
     let now = ui.input(|i| i.time);
-    if resp.clicked() {
+    if resp.secondary_clicked() || (!linked && resp.clicked()) {
         ui.ctx().copy_text(format!("{value:x}"));
         ui.data_mut(|d| d.insert_temp(copied_id, now));
     }
@@ -407,26 +492,38 @@ fn register_row(ui: &mut egui::Ui, name: &str, value: u64, live: bool, changed: 
             theme::ELECTRIC,
         );
     } else {
-        let value_color = if changed {
+        let value_color = if selected == Some(true) {
             theme::ELECTRIC
+        } else if changed {
+            theme::TEXT_STRONG
         } else if live {
             theme::TEXT
         } else {
             theme::TEXT_FAINT
         };
-        painter.text(
-            pos2(rect.right() - metrics::PANEL_INSET_X, rect.center().y),
-            Align2::RIGHT_CENTER,
-            format!("{value:016x}"),
-            FontId::monospace(metrics::LABEL_TEXT_SIZE),
+        let galley = painter.layout_job(theme::padded_hex(
+            value,
+            metrics::LABEL_TEXT_SIZE,
+            value_color,
+        ));
+        painter.galley(
+            pos2(
+                rect.right() - metrics::PANEL_INSET_X - galley.size().x,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley,
             value_color,
         );
     }
-    resp.on_hover_text(theme::mono(
-        "click: copy hex",
-        metrics::STATUS_TEXT_SIZE,
-        theme::TEXT,
-    ));
+    let clicked = linked && resp.clicked();
+    resp.on_hover_text(if linked && name == "pc" {
+        "Inspect instruction · Right-click to copy hex"
+    } else if linked {
+        "Follow in memory · Right-click to copy hex"
+    } else {
+        "Click to copy hex"
+    });
+    clicked
 }
 
 fn stage_row(ui: &mut egui::Ui, name: &str, entry: StageEntry) {
@@ -442,7 +539,7 @@ fn stage_row(ui: &mut egui::Ui, name: &str, entry: StageEntry) {
         Align2::LEFT_CENTER,
         name,
         FontId::monospace(metrics::LABEL_TEXT_SIZE),
-        theme::ELECTRIC,
+        theme::TEXT_DIM,
     );
     painter.text(
         pos2(rect.left() + metrics::PANEL_INSET_X + 44.0, rect.center().y),
@@ -459,7 +556,7 @@ fn cache_level_view(ui: &mut egui::Ui, level: &CacheLevelGrid) {
             ui.label(theme::mono(
                 level.name,
                 metrics::LABEL_TEXT_SIZE,
-                theme::ELECTRIC,
+                theme::TEXT_STRONG,
             ));
             ui.label(theme::mono(
                 format!(
@@ -480,12 +577,12 @@ fn cache_level_view(ui: &mut egui::Ui, level: &CacheLevelGrid) {
     stat_row(ui, "accesses", &accesses.to_string());
     stat_row(
         ui,
-        "reads h/m",
+        "reads hit / miss",
         &format!("{} / {}", level.read_hits, level.read_misses),
     );
     stat_row(
         ui,
-        "writes h/m",
+        "writes hit / miss",
         &format!("{} / {}", level.write_hits, level.write_misses),
     );
     stat_row(

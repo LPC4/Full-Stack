@@ -103,11 +103,7 @@ fn palette_body(
             egui::TextEdit::singleline(&mut state.query)
                 .id_salt("quick_open_query")
                 .font(egui::TextStyle::Monospace)
-                .hint_text(theme::mono(
-                    "type a file name",
-                    metrics::LABEL_TEXT_SIZE,
-                    theme::TEXT_FAINT,
-                ))
+                .hint_text(theme::ui("Type a file name", theme::TEXT_FAINT))
                 .desired_width(PANEL_WIDTH - metrics::PANEL_INSET_X * 2.0),
         );
         if state.focus {
@@ -141,11 +137,7 @@ fn palette_body(
         ui.add_space(metrics::SECTION_GAP);
         ui.horizontal(|ui| {
             ui.add_space(metrics::PANEL_INSET_X);
-            ui.label(theme::mono(
-                "no matching files",
-                metrics::STATUS_TEXT_SIZE,
-                theme::TEXT_FAINT,
-            ));
+            ui.label(theme::ui("No matching files", theme::TEXT_FAINT));
         });
         ui.add_space(metrics::SECTION_GAP);
     }

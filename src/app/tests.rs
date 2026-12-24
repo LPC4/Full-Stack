@@ -615,6 +615,7 @@ fn kittest_debug_tabs_focus_close_and_keep_the_session() {
     harness.step();
     assert!(harness.state().debugger_focused());
 
+    harness.run_steps(2);
     harness.get_by_label("close [debug] main.hll").click();
     harness.step();
     assert!(harness.state().live.is_some());
@@ -672,8 +673,208 @@ fn kittest_debug_dock_steps_and_source_gutter_toggles_breakpoint() {
     fs::remove_dir_all(root).expect("cleanup");
 }
 
-// Debug launch lands the left tool on Inspect > Call Stack, where the
-// paused entry frame renders as a clickable row.
+#[test]
+fn inspecting_a_breakpoint_preserves_execution_and_returns_to_pc() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 768.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            let mut app = test_app(IdeWorkspace::lessons().expect("lessons"));
+            let path = VPath::parse("02_array_sum/array_sum.s").expect("path");
+            app.select_config(app.config_index_for_path(&path).expect("array target"));
+            app.debug_selected_config(1.0);
+            let live = app.live.as_mut().expect("session");
+            live.breakpoints
+                .insert(live.resolve_breakpoint("loop").expect("loop"));
+            app
+        });
+    harness.run_steps(3);
+    let live = harness.state().live.as_ref().expect("live session");
+    let (pc, steps) = (live.registers().pc, live.steps);
+    let addr = live.resolve_breakpoint("loop").expect("loop symbol");
+    let label = format!("breakpoint {addr:#012x} loop");
+    harness.get_by_label(&label).click();
+    harness.run_steps(3);
+    let app = harness.state();
+    assert_eq!(app.inspected_instruction(), Some(addr));
+    harness.get_by_label("02_array_sum/array_sum.s:18");
+    let live = app.live.as_ref().expect("live session");
+    assert_eq!((live.registers().pc, live.steps), (pc, steps));
+    assert!(live.breakpoints.contains(&addr));
+    harness.get_by_label("Back to PC").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().inspected_instruction(), None);
+    harness.get_by_label("02_array_sum/array_sum.s:14");
+    harness.get_by_label(&label).click();
+    harness.run_steps(2);
+    harness.get_by_label("Step one instruction (F10)").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().inspected_instruction(), None);
+    harness.get_by_label(&format!("remove {label}")).click();
+    harness.run_steps(2);
+    assert!(
+        harness
+            .state()
+            .live
+            .as_ref()
+            .expect("live session")
+            .breakpoints
+            .is_empty()
+    );
+}
+
+#[test]
+fn back_to_pc_reveals_the_source_from_the_kernel_layout() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 768.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            let mut app = test_app(IdeWorkspace::lessons().expect("lessons"));
+            let path = VPath::parse("02_array_sum/array_sum.s").expect("path");
+            app.select_config(app.config_index_for_path(&path).expect("array target"));
+            app.debug_selected_config(1.0);
+            let live = app.live.as_ref().expect("session");
+            let addr = live.resolve_breakpoint("loop").expect("loop");
+            app.inspect_instruction(addr);
+            app
+        });
+    harness.run_steps(3);
+    harness.get_by_label("02_array_sum/array_sum.s:18");
+    harness.get_by_label("Kernel").click();
+    harness.run_steps(3);
+    harness.get_by_label("Boot the kernel to see its processes.");
+    harness.get_by_label("Back to PC").click();
+    harness.run_steps(4);
+    assert_eq!(harness.state().inspected_instruction(), None);
+    harness.get_by_label("02_array_sum/array_sum.s:14");
+}
+
+#[test]
+fn session_actions_stay_aligned_at_the_window_edge() {
+    for width in [760.0, 1366.0] {
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(width, 768.0))
+            .build_eframe(|cc| {
+                theme::apply(&cc.egui_ctx);
+                test_app(IdeWorkspace::lessons().expect("lessons"))
+            });
+        harness.run_steps(2);
+        let edge = width - metrics::PANEL_INSET_X;
+        let build = harness.get_by_label_contains(" Build").rect();
+        let run = harness.get_by_label_contains(" Run").rect();
+        assert!((edge - build.right()).abs() <= 2.0, "{build:?}");
+        harness.get_by_label_contains(" Debug").click();
+        harness.run_steps(3);
+        let stop = harness.get_by_label_contains(" Stop").rect();
+        let resume = harness.get_by_label_contains(" Resume").rect();
+        assert!((edge - stop.right()).abs() <= 2.0, "{stop:?}");
+        assert!((run.left() - resume.left()).abs() <= 2.0);
+    }
+}
+
+#[test]
+fn settings_returns_to_the_open_document_without_closing_it() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1280.0, 720.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            let mut app = test_app(IdeWorkspace::lessons().expect("lessons"));
+            app.open_path(VPath::parse("02_array_sum/array_sum.s").expect("path"));
+            app
+        });
+    let path = harness.state().active_path().expect("open document");
+    harness.get_by_label("Settings (Ctrl+,)").click();
+    harness.run_steps(2);
+    assert!(harness.state().settings_open);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::W);
+    harness.run_steps(2);
+    assert!(!harness.state().settings_open);
+    assert_eq!(harness.state().active_path(), Some(path));
+}
+
+#[test]
+fn kittest_array_load_links_register_memory_and_step_result() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 768.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            let mut app = test_app(IdeWorkspace::lessons().expect("lessons"));
+            let path = VPath::parse("02_array_sum/array_sum.s").expect("path");
+            app.select_config(app.config_index_for_path(&path).expect("array target"));
+            app.debug_selected_config(1.0);
+            let live = app.live.as_mut().expect("session");
+            let loop_pc = live.resolve_breakpoint("loop").expect("loop");
+            for _ in 0..10 {
+                if live.registers().pc == loop_pc {
+                    break;
+                }
+                live.step_in();
+            }
+            assert_eq!(live.registers().pc, loop_pc);
+            app
+        });
+    harness.get_by_label("Register t1").click();
+    harness.run_steps(2);
+    let addr = harness
+        .state()
+        .live
+        .as_ref()
+        .expect("session")
+        .registers()
+        .x[6];
+    assert_eq!(harness.state().memory_view.addr_text, format!("{addr:x}"));
+    assert_eq!(
+        harness
+            .state()
+            .live
+            .as_ref()
+            .expect("session")
+            .read_virtual(addr, 1),
+        [10]
+    );
+    harness.get_by_label("Step one instruction (F10)").click();
+    harness.run_steps(2);
+    assert_eq!(
+        harness
+            .state()
+            .live
+            .as_ref()
+            .expect("session")
+            .registers()
+            .x[28],
+        10
+    );
+    for _ in 0..2 {
+        harness.get_by_label("Step one instruction (F10)").click();
+        harness.run_steps(2);
+    }
+    assert_eq!(
+        harness.state().memory_view.addr_text,
+        format!("{:x}", addr + 8)
+    );
+    harness.get_by_label("Pin address").click();
+    harness.step();
+    assert!(harness.state().memory_view.follow.is_none());
+    for _ in 0..4 {
+        harness.get_by_label("Step one instruction (F10)").click();
+        harness.run_steps(2);
+    }
+    assert_eq!(
+        harness
+            .state()
+            .live
+            .as_ref()
+            .expect("session")
+            .registers()
+            .x[6],
+        addr + 16
+    );
+    assert_eq!(
+        harness.state().memory_view.addr_text,
+        format!("{:x}", addr + 8)
+    );
+}
+
 #[test]
 fn kittest_inspector_call_stack_lists_the_paused_frame() {
     let root = temp_root("kittest_call_stack");
@@ -693,8 +894,10 @@ fn kittest_inspector_call_stack_lists_the_paused_frame() {
     assert_eq!(harness.state().tool, Tool::Inspect);
     assert_eq!(
         harness.state().inspector.pane,
-        inspector::InspectorPane::CallStack
+        inspector::InspectorPane::Cpu
     );
+    harness.get_by_label("Call Stack").click();
+    harness.step();
     let expected = {
         let live = harness.state().live.as_ref().expect("session");
         let pc = live.registers().pc;

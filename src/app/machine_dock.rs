@@ -8,9 +8,10 @@ use full_stack::session::MachineState;
 enum Transport {
     StepN(u64),
     ShowDisasm,
-    ShowView(super::debug_view::DebugView),
+    FocusDebugger,
     // A `symbol` or `symbol+0x10` spec typed into the dock input.
     AddBreakpoint(String),
+    InspectInstruction(u64),
     RemoveBreakpoint(u64),
     ClearBreakpoints,
     // Clears the history when turned off.
@@ -26,34 +27,37 @@ pub(super) enum StepUnit {
 }
 
 impl FullStackApp {
-    // Inspection data (call stack, registers, probes) lives in the left Inspect tool.
+    pub(super) fn step_options(&mut self, ui: &mut egui::Ui) {
+        ui.set_width(210.0);
+        if let Some(action) = step_section(ui, &mut self.step_unit, &mut self.step_count) {
+            self.apply_transport(action);
+            ui.close();
+        }
+    }
+
     pub(super) fn machine_dock(&mut self, ui: &mut egui::Ui) {
-        chrome::panel_header(ui, "Debugger");
+        if !self.debugger_focused() {
+            chrome::panel_header(ui, "Debugger");
+        }
         let mut action = None;
-        let mut step_unit = self.step_unit;
-        let mut step_count = self.step_count;
         let mut bp_entry = std::mem::take(&mut self.breakpoint_entry);
         let mut time_scrub = self.time_scrub;
         let mut time_follow = self.time_follow_now;
-        let debug_view = self.debug_view;
         let debugger_focused = self.debugger_focused();
         if let Some(live) = &self.live {
             chrome::indented(ui, |ui| {
-                if let Some(act) = state_section(ui, live) {
+                // The debugger toolbar already names the state; a fault needs its detail here.
+                if (!debugger_focused || matches!(live.state, MachineState::Faulted(_)))
+                    && let Some(act) = state_section(ui, live)
+                {
                     action = Some(act);
                 }
                 if !debugger_focused {
                     ui.add_space(metrics::SECTION_GAP);
-                    if chrome::action_row(ui, &[("focus [debug] tab", ActionTone::Primary)])
-                        == Some(0)
+                    if chrome::action_row(ui, &[("Open debugger", ActionTone::Primary)]) == Some(0)
                     {
-                        action = Some(Transport::ShowView(debug_view));
+                        action = Some(Transport::FocusDebugger);
                     }
-                }
-                if live.state == MachineState::Paused
-                    && let Some(step) = step_section(ui, &mut step_unit, &mut step_count)
-                {
-                    action = Some(step);
                 }
                 if let Some(bp_action) = breakpoints_section(ui, live, &mut bp_entry) {
                     action = Some(bp_action);
@@ -65,8 +69,6 @@ impl FullStackApp {
                 }
             });
         }
-        self.step_unit = step_unit;
-        self.step_count = step_count;
         self.breakpoint_entry = bp_entry;
         self.time_scrub = time_scrub;
         self.time_follow_now = time_follow;
@@ -80,12 +82,14 @@ impl FullStackApp {
         let mut persist_breakpoints = false;
         match action {
             Transport::ShowDisasm => {
-                self.debug_view = super::debug_view::DebugView::Disasm;
+                self.debug_workspace.show_disassembly();
                 self.focus_debugger();
             }
-            Transport::ShowView(view) => {
-                self.debug_view = view;
+            Transport::FocusDebugger => {
                 self.focus_debugger();
+            }
+            Transport::InspectInstruction(addr) => {
+                self.inspect_instruction(addr);
             }
             Transport::AddBreakpoint(spec) => {
                 if let Some(live) = &mut self.live {
@@ -112,13 +116,15 @@ impl FullStackApp {
                 }
             }
             Transport::ScrubTo(index) => {
-                if let Some(live) = &mut self.live {
-                    live.restore_timepoint(index);
+                if let Some(live) = &mut self.live
+                    && live.restore_timepoint(index)
+                {
                     self.time_scrub = index;
+                    self.code_follow = None;
+                    self.clear_instruction_selection();
+                    self.inspector.clear_session();
+                    self.memory_view = Default::default();
                 }
-                // Refresh machine-derived views against the restored state.
-                self.inspector.cache = None;
-                self.inspector.cache_grid = None;
             }
             Transport::StepN(count) => {
                 let step_unit = self.step_unit;
@@ -156,6 +162,7 @@ impl FullStackApp {
 fn state_section(ui: &mut egui::Ui, live: &full_stack::session::LiveMachine) -> Option<Transport> {
     let mut action = None;
     let (label, color) = state_style(&live.state);
+    ui.add_space(metrics::SECTION_GAP);
     state_line(ui, &label, color);
     if let MachineState::Faulted(msg) = &live.state {
         ui.add_space(metrics::SECTION_GAP);
@@ -172,7 +179,7 @@ fn state_section(ui: &mut egui::Ui, live: &full_stack::session::LiveMachine) -> 
             ));
         }
         ui.add_space(metrics::SECTION_GAP);
-        if chrome::action_row(ui, &[("view disasm", ActionTone::Normal)]) == Some(0) {
+        if chrome::action_row(ui, &[("Show disassembly", ActionTone::Normal)]) == Some(0) {
             action = Some(Transport::ShowDisasm);
         }
     }
@@ -188,7 +195,7 @@ fn step_section(
     chrome::section_eyebrow(ui, "step");
     const UNITS: [StepUnit; 3] = [StepUnit::Line, StepUnit::Instruction, StepUnit::Cycle];
     let selected = UNITS.iter().position(|u| u == step_unit).unwrap_or(0);
-    if let Some(next) = chrome::segmented(ui, &["line", "instr", "cycle"], selected) {
+    if let Some(next) = chrome::segmented(ui, &["Line", "Instr", "Cycle"], selected) {
         *step_unit = UNITS[next];
     }
     let unit = match step_unit {
@@ -198,7 +205,7 @@ fn step_section(
     };
     ui.add_space(metrics::SECTION_GAP);
     ui.horizontal(|ui| {
-        if dock_text_button(ui, "step", theme::TEXT).clicked() {
+        if chrome::text_button(ui, "Step", theme::TEXT).clicked() {
             action = Some(Transport::StepN(*step_count));
         }
         ui.add(
@@ -206,11 +213,7 @@ fn step_section(
                 .range(1..=1_000_000)
                 .speed(10),
         );
-        ui.label(theme::mono(
-            unit,
-            metrics::STATUS_TEXT_SIZE,
-            theme::TEXT_FAINT,
-        ));
+        ui.label(theme::ui(unit, theme::TEXT_FAINT));
     });
     action
 }
@@ -223,22 +226,23 @@ fn breakpoints_section(
     let mut action = None;
     let count = live.breakpoints.len();
     let title = if count > 0 {
-        format!("breakpoints \u{00B7} {count}")
+        super::diagnostics::tally(count as u64, "breakpoint")
     } else {
-        "breakpoints".to_owned()
+        "No breakpoints set".to_owned()
     };
     section_with_control(ui, &title, |ui| {
-        if count > 0 && dock_text_button(ui, "clear", theme::TEXT_DIM).clicked() {
+        if count > 0 && chrome::text_button(ui, "Clear", theme::TEXT_DIM).clicked() {
             action = Some(Transport::ClearBreakpoints);
         }
     });
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         // Laid out right to left: the add verb hugs the edge, the field fills.
-        let add = dock_text_button(ui, "add", theme::TEXT_DIM);
+        let add = chrome::text_button(ui, "Add", theme::TEXT_DIM);
         let field = ui.add_sized(
             egui::vec2(ui.available_width(), metrics::SEGMENT_HEIGHT),
             egui::TextEdit::singleline(entry)
                 .id_salt("dock_breakpoint_entry")
+                .vertical_align(egui::Align::Center)
                 .font(egui::TextStyle::Monospace)
                 .text_color(theme::TEXT)
                 .hint_text(theme::mono(
@@ -259,51 +263,99 @@ fn breakpoints_section(
             Some((name, offset)) => format!("{name}+{offset:#x}"),
             None => String::new(),
         };
-        if breakpoint_row(ui, addr, &label) {
-            action = Some(Transport::RemoveBreakpoint(addr));
+        if let Some(row_action) =
+            breakpoint_row(ui, addr, &label, live.state == MachineState::Paused)
+        {
+            action = Some(row_action);
         }
     }
     action
 }
 
-fn breakpoint_row(ui: &mut egui::Ui, addr: u64, label: &str) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(
+fn breakpoint_row(ui: &mut egui::Ui, addr: u64, label: &str, inspect: bool) -> Option<Transport> {
+    let (rect, row) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), metrics::ROW_HEIGHT),
-        egui::Sense::click(),
+        egui::Sense::hover(),
     );
+    let remove_rect = egui::Rect::from_min_max(
+        egui::pos2(
+            (rect.right() - metrics::ROW_HEIGHT).max(rect.left()),
+            rect.top(),
+        ),
+        rect.right_bottom(),
+    );
+    let location_rect = egui::Rect::from_min_max(rect.min, remove_rect.left_bottom());
+    let resp = ui.interact(
+        location_rect,
+        row.id.with("location"),
+        if inspect {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let remove = ui.interact(remove_rect, row.id.with("remove"), egui::Sense::click());
+    let name = format!("{addr:#012x} {label}");
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            inspect,
+            format!("breakpoint {name}"),
+        )
+    });
+    remove.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Button,
+            true,
+            format!("remove breakpoint {name}"),
+        )
+    });
     let painter = ui.painter_at(rect);
-    if resp.hovered() {
-        painter.rect_filled(rect, 0.0, theme::SURFACE_ALT);
+    if resp.hovered() && inspect {
+        painter.rect_filled(location_rect, 0.0, theme::SURFACE_ALT);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let font = egui::FontId::monospace(metrics::STATUS_TEXT_SIZE);
-    painter.text(
+    let location_painter = painter.with_clip_rect(location_rect);
+    location_painter.text(
         egui::pos2(rect.left() + 2.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         format!("{addr:#012x}"),
         font.clone(),
         theme::TEXT_DIM,
     );
-    painter.text(
+    location_painter.text(
         egui::pos2(rect.left() + 96.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         font.clone(),
         theme::TEXT,
     );
-    let glyph_color = if resp.hovered() {
+    let glyph_color = if remove.hovered() {
+        painter.rect_filled(remove_rect, 0.0, theme::SURFACE_ALT);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         theme::DANGER
     } else {
         theme::TEXT_FAINT
     };
     painter.text(
-        egui::pos2(rect.right() - 6.0, rect.center().y),
-        egui::Align2::RIGHT_CENTER,
+        remove_rect.center(),
+        egui::Align2::CENTER_CENTER,
         "\u{00D7}",
         font,
         glyph_color,
     );
-    resp.on_hover_text("remove breakpoint").clicked()
+    let clicked = resp.on_hover_text(format!("Inspect {name}")).clicked() && inspect;
+    if remove
+        .on_hover_text(format!("Remove breakpoint {name}"))
+        .clicked()
+    {
+        Some(Transport::RemoveBreakpoint(addr))
+    } else if clicked {
+        Some(Transport::InspectInstruction(addr))
+    } else {
+        None
+    }
 }
 
 fn time_travel_section(
@@ -315,7 +367,7 @@ fn time_travel_section(
     let mut action = None;
     let enabled = live.timeline.enabled();
     section_with_control(ui, "time travel", |ui| {
-        if chrome::segmented(ui, &["off", "on"], usize::from(enabled)).is_some() {
+        if chrome::segmented(ui, &["Off", "On"], usize::from(enabled)).is_some() {
             action = Some(Transport::ToggleTimeTravel);
         }
     });
@@ -324,9 +376,8 @@ fn time_travel_section(
     }
     let count = live.timeline.len();
     if count == 0 {
-        ui.label(theme::mono(
-            "recording... run or step",
-            metrics::STATUS_TEXT_SIZE,
+        ui.label(theme::ui(
+            "Recording. Run or step to add history.",
             theme::TEXT_FAINT,
         ));
         return action;
@@ -340,7 +391,7 @@ fn time_travel_section(
     *scrub = (*scrub).min(last);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         // Right to left: the now verb hugs the edge, the scrubber fills.
-        let now_button = dock_text_button(ui, "now", theme::TEXT_DIM);
+        let now_button = chrome::text_button(ui, "Now", theme::TEXT_DIM);
         ui.spacing_mut().slider_width = ui.available_width();
         if ui
             .add(egui::Slider::new(scrub, 0..=last).show_value(false))
@@ -373,20 +424,6 @@ fn section_with_control(ui: &mut egui::Ui, title: &str, control: impl FnOnce(&mu
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
     });
     ui.add_space(metrics::SECTION_GAP - 2.0);
-    chrome::hairline_soft(ui);
-    ui.add_space(metrics::SECTION_GAP);
-}
-
-fn dock_text_button(ui: &mut egui::Ui, label: &str, color: egui::Color32) -> egui::Response {
-    let resp = ui.add(egui::Button::new(theme::mono(
-        label,
-        metrics::STATUS_TEXT_SIZE,
-        color,
-    )));
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp
 }
 
 fn state_line(ui: &mut egui::Ui, label: &str, color: egui::Color32) {
@@ -397,11 +434,7 @@ fn state_line(ui: &mut egui::Ui, label: &str, color: egui::Color32) {
         );
         ui.painter()
             .circle_filled(rect.center(), metrics::STATUS_DOT_SIZE / 2.0, color);
-        ui.label(theme::mono(
-            label.to_owned(),
-            metrics::LABEL_TEXT_SIZE,
-            color,
-        ));
+        ui.label(theme::ui(label.to_owned(), color));
     });
 }
 
@@ -430,11 +463,47 @@ fn stat_row(
 // Shared with the terminal header so the machine state reads the same everywhere.
 pub(super) fn state_style(state: &MachineState) -> (String, egui::Color32) {
     match state {
-        MachineState::Running => ("running".to_owned(), theme::ELECTRIC),
-        MachineState::Paused => ("paused".to_owned(), theme::WARNING),
-        MachineState::Exited(0) => ("exit 0".to_owned(), theme::ELECTRIC),
-        MachineState::Exited(code) => (format!("exit {code}"), theme::TEXT),
-        MachineState::Stopped => ("stopped".to_owned(), theme::TEXT_DIM),
-        MachineState::Faulted(_) => ("faulted".to_owned(), theme::DANGER),
+        MachineState::Running => ("Running".to_owned(), theme::ELECTRIC),
+        MachineState::Paused => ("Paused".to_owned(), theme::WARNING),
+        MachineState::Exited(0) => ("Exit 0".to_owned(), theme::ELECTRIC),
+        MachineState::Exited(code) => (format!("Exit {code}"), theme::TEXT),
+        MachineState::Stopped => ("Stopped".to_owned(), theme::TEXT_DIM),
+        MachineState::Faulted(_) => ("Faulted".to_owned(), theme::DANGER),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use full_stack::workspace::{IdeWorkspace, VPath};
+
+    #[test]
+    fn only_a_successful_rewind_clears_the_selected_address_space() {
+        let mut app = FullStackApp::with_workspace(
+            IdeWorkspace::lessons().expect("lessons"),
+            Default::default(),
+        );
+        let path = VPath::parse("02_array_sum/array_sum.s").expect("path");
+        app.select_config(app.config_index_for_path(&path).expect("array target"));
+        app.debug_selected_config(1.0);
+        let live = app.live.as_mut().expect("session");
+        live.timeline.set_enabled(true);
+        live.step_in();
+        live.step_in();
+        app.inspector.pid = Some(7);
+        app.memory_view.reveal_process(7, 0x1000, 0x2000);
+        app.apply_transport(Transport::ScrubTo(99));
+        assert_eq!(app.memory_view.process, Some((7, 0x1000)));
+        app.apply_transport(Transport::ScrubTo(0));
+        assert!(app.inspector.pid.is_none());
+        assert!(app.memory_view.process.is_none());
+        assert!(!app.memory_view.reveal_memory);
+        assert!(
+            app.live
+                .as_ref()
+                .expect("session")
+                .prev_step_registers()
+                .is_none()
+        );
     }
 }

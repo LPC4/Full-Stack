@@ -4,7 +4,7 @@
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
 
-    <title>Full-Stack</title>
+    <title>Full-Stack IDE</title>
     <meta name="description" content="A custom programming language and compiler toolchain.">
 
     <link data-trunk rel="rust" data-wasm-opt="2" data-bin="full_stack" />
@@ -17,6 +17,12 @@
 
     <link data-trunk rel="copy-dir" href="assets/icon/"/>
     <link data-trunk rel="css" href="theme/github-dark.css">
+    <link data-trunk rel="css" href="theme/header.css">
+    <link data-trunk rel="copy-file" href="assets/fonts/Inter.ttf"/>
+    <link data-trunk rel="copy-file" href="assets/fonts/Inter-Italic.ttf"/>
+    <link data-trunk rel="copy-file" href="assets/fonts/IBMPlexMono-Regular.ttf"/>
+    <link data-trunk rel="copy-file" href="assets/fonts/IBMPlexMono-Medium.ttf"/>
+    <link rel="preload" href="Inter.ttf" as="font" type="font/ttf" crossorigin>
 
     <link rel="manifest" href="manifest.json">
     <link rel="apple-touch-icon" href="icon/icon.png">
@@ -35,7 +41,7 @@
             overflow: hidden;
             height: 100vh;
             width: 100vw;
-            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-family: var(--ui, system-ui, sans-serif);
         }
 
         canvas {
@@ -47,17 +53,24 @@
             height: 100%;
         }
 
-        .centered {
+        /* Stands in for the app's own frame, so nothing moves when it takes over. */
+        #loading_text {
             position: absolute;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
+            inset: 0;
             display: flex;
             flex-direction: column;
+            background: var(--fs-canvas, #0d1117);
+            color: var(--fs-text-muted, #9198a1);
+        }
+
+        .startup {
+            display: flex;
+            flex: 1;
+            flex-direction: column;
             align-items: center;
+            justify-content: center;
             gap: 16px;
-            color: var(--fs-text-muted, #8b949e);
-            text-align: center;
+            font-size: 14px;
         }
 
         .lds-dual-ring {
@@ -71,9 +84,13 @@
             width: 32px;
             height: 32px;
             border-radius: 50%;
-            border: 3px solid var(--fs-text-muted, #8b949e);
-            border-color: var(--fs-text-muted, #8b949e) transparent;
+            border: 3px solid var(--fs-text-muted, #9198a1);
+            border-color: var(--fs-text-muted, #9198a1) transparent;
             animation: lds-dual-ring 1s linear infinite;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .lds-dual-ring:after { animation-duration: 4s; }
         }
 
         @keyframes lds-dual-ring {
@@ -86,15 +103,21 @@
 <body>
 <canvas id="the_canvas_id"></canvas>
 
-<div class="centered" id="loading_text">
-    <div class="lds-dual-ring"></div>
-    <p style="margin: 0; font-size: 14px; font-weight: 500; letter-spacing: 0.5px;">
-        Initializing Compiler Pipeline...
-    </p>
-    <noscript>You need JavaScript to run this web application.</noscript>
+<div id="loading_text">
+    <header class="topbar">
+        <span class="brand">Full stack</span>
+        <nav class="surfaces" aria-label="Full stack"><a href="guide/">Guide</a><a aria-current="true">IDE</a></nav>
+    </header>
+    <div class="startup" role="status">
+        <div class="lds-dual-ring"></div>
+        Starting the IDE
+        <noscript>The IDE needs JavaScript. The Guide works without it.</noscript>
+    </div>
 </div>
 
 <script>
+    // The Guide's header looks this tab up by name.
+    window.name = 'full-stack-ide';
     if ('serviceWorker' in navigator && window.location.hash !== "#dev") {
         window.addEventListener('load', function () {
             navigator.serviceWorker.register('sw.js');

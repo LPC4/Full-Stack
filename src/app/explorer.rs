@@ -96,6 +96,7 @@ impl FullStackApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add_space(metrics::SECTION_GAP);
                 if let Some(edit) = edit.as_mut().filter(|edit| edit.creates_in(&VPath::root())) {
                     edit_row(ui, 0, edit);
                 }
@@ -116,10 +117,10 @@ impl FullStackApp {
                     ui.allocate_exact_size(vec2(ui.available_width(), leftover), Sense::click());
                 if can_edit {
                     resp.context_menu(|ui| {
-                        if menu_item(ui, "new file").clicked() {
+                        if menu_item(ui, "New file").clicked() {
                             actions.push(ExplorerAction::StartNewFile(VPath::root()));
                         }
-                        if menu_item(ui, "new folder").clicked() {
+                        if menu_item(ui, "New folder").clicked() {
                             actions.push(ExplorerAction::StartNewDir(VPath::root()));
                         }
                     });
@@ -230,31 +231,16 @@ impl FullStackApp {
                             metrics::LABEL_TEXT_SIZE,
                             theme::TEXT,
                         ));
-                        ui.label(theme::mono(
+                        ui.label(theme::ui(
                             "This cannot be undone; open tabs under it close.",
-                            metrics::STATUS_TEXT_SIZE,
                             theme::TEXT_DIM,
                         ));
                         ui.add_space(metrics::SECTION_GAP);
                         ui.horizontal(|ui| {
-                            if ui
-                                .button(theme::mono(
-                                    "delete",
-                                    metrics::STATUS_TEXT_SIZE,
-                                    theme::DANGER,
-                                ))
-                                .clicked()
-                            {
+                            if ui.button(theme::ui("Delete", theme::DANGER)).clicked() {
                                 decided = Some(true);
                             }
-                            if ui
-                                .button(theme::mono(
-                                    "cancel",
-                                    metrics::STATUS_TEXT_SIZE,
-                                    theme::TEXT_DIM,
-                                ))
-                                .clicked()
-                            {
+                            if ui.button(theme::ui("Cancel", theme::TEXT_DIM)).clicked() {
                                 decided = Some(false);
                             }
                         });
@@ -321,20 +307,20 @@ fn tree_node(ui: &mut egui::Ui, entry: &TreeEntry, depth: usize, ctx: &mut TreeN
                 }
                 if ctx.can_edit {
                     resp.context_menu(|ui| {
-                        if menu_item(ui, "new file").clicked() {
+                        if menu_item(ui, "New file").clicked() {
                             ctx.actions
                                 .push(ExplorerAction::StartNewFile(entry.path.clone()));
                         }
-                        if menu_item(ui, "new folder").clicked() {
+                        if menu_item(ui, "New folder").clicked() {
                             ctx.actions
                                 .push(ExplorerAction::StartNewDir(entry.path.clone()));
                         }
                         ui.separator();
-                        if menu_item(ui, "rename").clicked() {
+                        if menu_item(ui, "Rename").clicked() {
                             ctx.actions
                                 .push(ExplorerAction::StartRename(entry.path.clone()));
                         }
-                        if menu_item_danger(ui, "delete").clicked() {
+                        if menu_item_danger(ui, "Delete").clicked() {
                             ctx.actions
                                 .push(ExplorerAction::AskDelete(entry.path.clone()));
                         }
@@ -364,11 +350,11 @@ fn tree_node(ui: &mut egui::Ui, entry: &TreeEntry, depth: usize, ctx: &mut TreeN
             }
             if ctx.can_edit {
                 resp.context_menu(|ui| {
-                    if menu_item(ui, "rename").clicked() {
+                    if menu_item(ui, "Rename").clicked() {
                         ctx.actions
                             .push(ExplorerAction::StartRename(entry.path.clone()));
                     }
-                    if menu_item_danger(ui, "delete").clicked() {
+                    if menu_item_danger(ui, "Delete").clicked() {
                         ctx.actions
                             .push(ExplorerAction::AskDelete(entry.path.clone()));
                     }
@@ -387,11 +373,7 @@ fn edit_row(ui: &mut egui::Ui, depth: usize, edit: &mut EditState) {
                 .id_salt(("explorer_edit", edit.target.as_str(), edit.action.verb()))
                 .font(egui::TextStyle::Monospace)
                 .text_color(theme::TEXT)
-                .hint_text(theme::mono(
-                    edit.action.hint(),
-                    metrics::LABEL_TEXT_SIZE,
-                    theme::TEXT_FAINT,
-                ))
+                .hint_text(theme::ui(edit.action.hint(), theme::TEXT_FAINT))
                 .desired_width(
                     (ui.available_width() - metrics::PANEL_INSET_X).max(metrics::TREE_INDENT),
                 ),
@@ -410,11 +392,11 @@ fn edit_row(ui: &mut egui::Ui, depth: usize, edit: &mut EditState) {
 }
 
 fn menu_item(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    ui.button(theme::mono(label, metrics::STATUS_TEXT_SIZE, theme::TEXT))
+    ui.button(theme::ui(label, theme::TEXT))
 }
 
 fn menu_item_danger(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    ui.button(theme::mono(label, metrics::STATUS_TEXT_SIZE, theme::DANGER))
+    ui.button(theme::ui(label, theme::DANGER))
 }
 
 #[derive(Clone, Copy)]

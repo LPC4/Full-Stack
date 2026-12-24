@@ -248,6 +248,7 @@ impl FullStackApp {
         self.reset_machine_views();
         self.mark_build_stale();
         self.pending_config = None;
+        self.layout.compact_tool_open = false;
         self.settings_open = false;
         self.selected_config = 0;
         self.reset_layer_for_active_file();
@@ -259,6 +260,7 @@ impl FullStackApp {
     }
 
     pub(super) fn document_focus_changed(&mut self) {
+        self.layout.compact_tool_open = false;
         self.settings_open = false;
         self.main_surface = MainSurface::Document;
         self.reset_layer_for_active_file();

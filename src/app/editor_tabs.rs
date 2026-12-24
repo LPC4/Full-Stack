@@ -1,7 +1,7 @@
 //! The editor tab strip: one tab per open document, IntelliJ-style. The active
 //! tab drops onto the editor canvas under an accent bar in its layer color.
 
-use super::{FullStackApp, metrics};
+use super::{FullStackApp, chrome, metrics};
 use crate::ui::theme;
 use eframe::egui;
 use egui::{Align2, FontId, Sense, pos2, vec2};
@@ -111,8 +111,8 @@ impl FullStackApp {
         }
         let badge = ui.fonts_mut(|f| {
             f.layout_no_wrap(
-                "read only".to_owned(),
-                FontId::monospace(metrics::STATUS_TEXT_SIZE),
+                "Read only".to_owned(),
+                FontId::proportional(theme::UI_TEXT_SIZE),
                 theme::TEXT_FAINT,
             )
         });
@@ -144,16 +144,15 @@ impl FullStackApp {
             ))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(theme::mono(
+                    ui.label(theme::ui(
                         format!("{path} has unsaved edits"),
-                        metrics::STATUS_TEXT_SIZE,
                         theme::WARNING,
                     ));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if chrome_button(ui, "cancel").clicked() {
+                        if chrome::text_button(ui, "Cancel", theme::TEXT).clicked() {
                             self.pending_close = None;
                         }
-                        if chrome_button(ui, "discard").clicked() {
+                        if chrome::text_button(ui, "Discard", theme::DANGER).clicked() {
                             self.close_path_confirmed(&path);
                         }
                     });
@@ -175,7 +174,8 @@ fn session_tab(
     let name = format!("[{kind}] {label}");
     let font = FontId::monospace(metrics::LABEL_TEXT_SIZE);
     let text_color = if active { theme::TEXT } else { theme::TEXT_DIM };
-    let galley = ui.fonts_mut(|f| f.layout_no_wrap(name.clone(), font, text_color));
+    let text = format!("{} {label}", theme::icons::DEBUG);
+    let galley = ui.fonts_mut(|f| f.layout_no_wrap(text, font, text_color));
 
     let glyph_slot = metrics::LABEL_TEXT_SIZE;
     let tab_width =
@@ -338,16 +338,4 @@ fn tab(ui: &mut egui::Ui, path: &VPath, active: bool, dirty: bool) -> Option<Tab
     } else {
         None
     }
-}
-
-fn chrome_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let resp = ui.add(egui::Button::new(theme::mono(
-        label,
-        metrics::STATUS_TEXT_SIZE,
-        theme::TEXT,
-    )));
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp
 }
