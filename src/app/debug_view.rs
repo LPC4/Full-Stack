@@ -1,7 +1,7 @@
 //! Instruction-level debugger views: a disassembly window
 //! around the live pc and a hex memory view with a VA/PA toggle.
 
-use super::{FullStackApp, chrome, debug_workspace::MemoryPlace, metrics};
+use super::{FullStackApp, chrome, debug_workspace::MemoryPlace, inspector::frame_symbol, metrics};
 use crate::ui::theme;
 use eframe::egui;
 use egui::{Align2, FontId, Sense, pos2, vec2};
@@ -743,10 +743,10 @@ fn stack_model(live: &full_stack::session::LiveMachine) -> Option<StackModel> {
             .map(|b| u64::from_le_bytes(b.try_into().expect("8-byte slot")))
             .unwrap_or(0)
     };
-    let sym_name = |addr: u64| -> String {
-        live.symbol_near(addr)
-            .map(|(name, _)| name.to_owned())
-            .unwrap_or_else(|| "?".to_owned())
+    let function_name = |addr: u64| -> String {
+        live.function_near(addr)
+            .map_or("?", frame_symbol)
+            .to_owned()
     };
 
     // Walk fp chain: saved ra at fp-8, saved fp at fp-16, next fp = load(fp-16).
@@ -776,9 +776,10 @@ fn stack_model(live: &full_stack::session::LiveMachine) -> Option<StackModel> {
     for (k, &fpk) in fps.iter().enumerate() {
         let prev = if k == 0 { sp } else { fps[k - 1] };
         let name = if k == 0 {
-            sym_name(pc)
+            function_name(pc)
         } else {
-            sym_name(load(fps[k - 1].wrapping_sub(8)))
+            // A return address points after the call, which may start the next label.
+            function_name(load(fps[k - 1].wrapping_sub(8)).wrapping_sub(4))
         };
         frame_header.insert(fpk.wrapping_sub(8), (format!("{name}()"), fpk - prev));
     }
@@ -1315,6 +1316,33 @@ mod tests {
     use super::*;
     use asm_to_binary::riscv::rv64i::{Beq, Jal};
     use asm_to_binary::traits::Instruction as _;
+
+    #[test]
+    fn every_factorial_frame_is_named_after_the_function() {
+        let mut app = FullStackApp::with_workspace(
+            full_stack::workspace::IdeWorkspace::lessons().expect("lessons"),
+            Default::default(),
+        );
+        let path = VPath::parse("05_stack_frames/factorial_stack.s").expect("path");
+        app.select_config(app.config_index_for_path(&path).expect("target"));
+        app.debug_selected_config(1.0);
+        let live = app.live.as_mut().expect("session");
+        let base = live.resolve_breakpoint("base").expect("base");
+        while live.registers().pc != base {
+            live.step_in();
+            assert!(live.steps < 10_000, "never reached the base case");
+        }
+        let model = stack_model(live).expect("stack");
+        let frames: Vec<_> = model
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                StackRow::Frame { name, bytes } => Some((name.as_str(), *bytes)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(frames, [("fact()", 32); 5]);
+    }
 
     #[test]
     fn memory_input_accepts_optional_prefix_and_rejects_bad_addresses() {

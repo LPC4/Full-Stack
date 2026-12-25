@@ -1,6 +1,7 @@
+use super::stepping::read_word;
 use super::{
-    AssembledOutput, BTreeSet, BuildArtifacts, FsSymbols, LinkLayout, LiveMachine, MachineState,
-    OsSymbols, RunKind, TimeMachine, VirtualMachine,
+    AssembledOutput, BTreeSet, BuildArtifacts, DecodedInsn, FsSymbols, LinkLayout, LiveMachine,
+    MachineState, OsSymbols, RunKind, TimeMachine, VirtualMachine, decoder,
 };
 
 impl LiveMachine {
@@ -19,6 +20,7 @@ impl LiveMachine {
             uart_log: String::new(),
             steps_per_sec: 0.0,
             symbol_table: runtime_symbol_table(&artifacts.linked),
+            function_table: function_table(&artifacts.linked),
             symbols: artifacts.linked.clone(),
             os_sym: None,
             fs_sym: None,
@@ -48,6 +50,7 @@ impl LiveMachine {
             uart_log: String::new(),
             steps_per_sec: 0.0,
             symbol_table: runtime_symbol_table(&artifacts.linked),
+            function_table: function_table(&artifacts.linked),
             symbols: artifacts.linked.clone(),
             os_sym: None,
             fs_sym: None,
@@ -82,6 +85,7 @@ impl LiveMachine {
             uart_log: String::new(),
             steps_per_sec: 0.0,
             symbol_table: runtime_symbol_table(&kernel.linked),
+            function_table: function_table(&kernel.linked),
             symbols: kernel.linked.clone(),
             os_sym: OsSymbols::from_kernel(&kernel.linked),
             fs_sym: FsSymbols::from_kernel(&kernel.linked),
@@ -106,6 +110,54 @@ fn runtime_symbol_table(linked: &AssembledOutput) -> Vec<(u64, String)> {
         .map(|(name, offset)| (LiveMachine::runtime_address(offset), name.to_owned()))
         .collect();
     table.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    table
+}
+
+// Objects do not mark functions, so the code decides: a label that is branched to or run
+// into from above belongs to the function before it, unless it is exported or called.
+fn function_table(linked: &AssembledOutput) -> Vec<(u64, String)> {
+    let text = linked.text_bytes();
+    let decode_at = |addr: u64| {
+        let word = read_word(text, usize::try_from(addr).ok()?)?;
+        decoder::decode(word).ok()
+    };
+    let mut called = BTreeSet::new();
+    let mut branched = BTreeSet::new();
+    for addr in (0..text.len() as u64).step_by(4) {
+        match decode_at(addr) {
+            Some(DecodedInsn::Jal { rd: 1, imm }) => {
+                called.insert(addr.wrapping_add_signed(imm));
+            }
+            Some(DecodedInsn::Branch { imm, .. }) => {
+                branched.insert(addr.wrapping_add_signed(imm));
+            }
+            _ => {}
+        }
+    }
+    let falls_into = |addr: u64| {
+        let previous = addr.checked_sub(4).and_then(decode_at);
+        previous.is_some_and(|insn| {
+            !matches!(
+                insn,
+                DecodedInsn::Jal { rd: 0, .. }
+                    | DecodedInsn::Jalr { rd: 0, .. }
+                    | DecodedInsn::Mret
+                    | DecodedInsn::Sret
+            )
+        })
+    };
+    let exported: BTreeSet<&str> = linked.global_symbol_names().collect();
+    let mut table: Vec<(u64, String)> = linked
+        .symbols_iter()
+        .filter(|&(name, addr)| {
+            addr < text.len() as u64
+                && (exported.contains(name)
+                    || called.contains(&addr)
+                    || !(branched.contains(&addr) || falls_into(addr)))
+        })
+        .map(|(name, addr)| (LiveMachine::runtime_address(addr), name.to_owned()))
+        .collect();
+    table.sort();
     table
 }
 

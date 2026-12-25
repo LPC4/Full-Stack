@@ -161,6 +161,30 @@ fn call_stack_reports_pc_and_the_calling_frames() {
 }
 
 #[test]
+fn a_function_keeps_its_name_past_its_labels() {
+    let artifacts = build_asm_artifacts(
+        ".globl _start\n_start:\n    li a0, 1\n    jal ra, work\ndone:\n    j done\n\
+         work:\n    beqz a0, skip\n    li a0, 2\n    j out\n\
+         skip:\n    li a0, 3\nout:\n    ret\n\
+         unused:\n    ret\n",
+    );
+    let live = LiveMachine::new_freestanding(&artifacts).expect("boot");
+    for (label, function) in [
+        ("_start", "_start"),
+        ("done", "_start"),
+        ("work", "work"),
+        ("skip", "work"),
+        ("out", "work"),
+        ("unused", "unused"),
+    ] {
+        let addr = live.resolve_breakpoint(label).expect(label);
+        assert_eq!(live.function_near(addr), Some(function), "{label}");
+    }
+    let end = LiveMachine::runtime_address(artifacts.linked.text_bytes().len() as u64);
+    assert_eq!(live.function_near(end), None);
+}
+
+#[test]
 fn breakpoint_pauses_at_the_same_pc_and_step_count() {
     let artifacts = build_artifacts("main: () -> i32 { return 7 }");
     let main_pc = LiveMachine::runtime_address(

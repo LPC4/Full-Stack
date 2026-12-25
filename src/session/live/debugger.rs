@@ -128,6 +128,20 @@ impl LiveMachine {
         Some((name.as_str(), addr - sym_addr))
     }
 
+    /// Name of the function containing `addr`, ignoring labels inside it.
+    /// `None` outside the linked image's text.
+    pub fn function_near(&self, addr: u64) -> Option<&str> {
+        let end = Self::runtime_address(self.symbols.text_bytes().len() as u64);
+        if addr >= end {
+            return None;
+        }
+        let idx = self
+            .function_table
+            .partition_point(|(start, _)| *start <= addr);
+        let (_, name) = self.function_table.get(idx.checked_sub(1)?)?;
+        Some(name.as_str())
+    }
+
     /// Exact-address symbol, for labeling disassembly rows.
     pub fn symbol_at(&self, addr: u64) -> Option<&str> {
         let idx = self

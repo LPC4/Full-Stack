@@ -93,6 +93,8 @@ pub struct LiveMachine {
     // Kernel sessions keep the kernel image; hosted sessions the linked hosted program.
     symbols: AssembledOutput,
     symbol_table: Vec<(u64, String)>,
+    // The symbols that start a function, without the labels inside one.
+    function_table: Vec<(u64, String)>,
     os_sym: Option<OsSymbols>,
     fs_sym: Option<FsSymbols>,
     // Breakpoints at the resume pc stay quiet until it moves; the pipelined CPU

@@ -408,8 +408,9 @@ like `array` to see its bytes in Memory. To remove a breakpoint from the list, c
 the cross at the end of its row.
 
 You can also enter a label with an offset like `done+0x8`. Ctrl+click a source gutter
-or disassembly row to run there once. The step unit menu in the toolbar lets you
-step several lines, instructions or cycles at once. On smaller screens, open `Step`.
+or disassembly row to run there once. The step unit menu in the header starts on `Line`.
+Open it to pick `Line`, `Instr` or `Cycle`, or to take several steps at once. Step over only
+skips calls in `Line`; the other two follow the program into them. On smaller screens, open `Step`.
 
 Clicked your way somewhere and want to go back? The arrows in the debugger toolbar step through
 the places you've looked at, and so do `[` and `]`. In `Stack`, click a slot to see its bytes in
@@ -584,13 +585,13 @@ That's [`04_functions/max3.s`](repo:programs/lessons/04_functions/max3.s), run c
 
 Understanding function frames was one of the hardest things for me personally: I couldn't really
 visualize it properly. So I hope these diagrams made it a bit cleaner. You can also watch it happen
-live: run `max3`, put a breakpoint on its `jal ra, max` line, and use the `sp` chip in the memory
-view to jump to the stack, where the saved `ra` and `s0` are sitting as raw bytes. This is also
-where the remaining step buttons from last lesson come into play: *step into* follows a `jal` into
-the function, *step out* runs until the current function returns, and *step over* runs the whole
-call and lands on the next line. And while paused, the `Inspect` tool on the left has a `Call Stack`
-pane: one row per active function, newest on top, and clicking a row jumps the editor to that call
-site.
+live: click `Debug` on `max3`, put a breakpoint on its first `jal ra, max` line and resume. Then
+open `Stack` next to `Memory`, where the saved `ra` and `s0` each have their own slot. Click a slot to see
+its raw bytes in Memory. This is also where the remaining step buttons from last lesson come into
+play: *step into* follows a `jal` into the function, *step out* runs until the current function
+returns, and *step over* runs the whole call and lands on the next line. And while paused, open
+`Call Stack` next to `Registers`: one row per active function, newest on top, and clicking a row
+highlights that call site in `Source`. `Back to PC` returns you to where the CPU is paused.
 
 ### The frame pointer
 
@@ -715,12 +716,16 @@ it) and multiply the two together, leaving the product in `a0`. The epilogue res
 and hands the frame back, just like before. Notice that `-24(fp)` names the same local the whole way
 through, even with a call running in the middle.
 
-Now run it. The run configuration opens straight into the debugger with a breakpoint on `fact`, so
-you land on the very first call. Open `Stack` next to `Memory`. It draws the live stack from the top down to `sp`, one 8-byte slot per row. Each frame
-gets a header with the function's name and its size, the saved `ra` and saved `fp` are labelled, the
-local shows up as `local` (and reads `(unused)` until it's actually been written), and the `fp` and
-`sp` arrows mark the current frame. Continue past the breakpoint, or use *step into* to follow each
-`jal`, and watch the frames pile up.
+Now click `Debug`. The run configuration already has a breakpoint on `fact`, so resume once and you
+land on the very first call. Open `Stack` next to `Memory`. It's still empty, because `fact` hasn't
+reserved its frame yet. Step through the prologue and the frame appears.
+
+`Stack` draws the live stack from the top down to `sp`, one 8-byte slot per row. Each frame gets a
+header with the function's name and its size, the saved `ra` and saved `fp` are labelled, the local
+shows up as `local` (and reads `(unused)` until it's actually been written), and the `fp` and `sp`
+arrows mark the current frame. Resume to stop at each next call, or use *step into* to follow each
+`jal`, and watch the frames pile up. The breakpoint stops before the prologue, so step through that
+once more on the last call to see its frame too.
 
 At its deepest, `fact(5)` walks all the way down, `fact(5)` -> `fact(4)` -> `fact(3)` -> `fact(2)`
 -> `fact(1)`, where `fact(1)` finally hits the base case. Five frames are live at once, each an
@@ -732,6 +737,12 @@ The innermost `fact(1)` took the base-case branch before storing anything, so it
 still `(unused)`; every frame above it has its `n` saved and is waiting for the call below to
 return. `ret` and the epilogue pop the frames off one at a time, and the answers multiply their way
 back up to `fact(5) = 120`.
+
+If that goes by too quickly, you can also go backwards. Open `Timeline` next to `Breakpoints` and
+switch `time travel` to `On`. From then on, the debugger remembers the machine every time it stops.
+Step through the returns, then drag the slider back and watch the frames reappear in `Stack`. `Now`
+takes you to the newest stop again. If you step or resume from an earlier point instead, the program
+continues from there and the later history is replaced.
 
 Now we can see how recursion can cause a *stack overflow*. Each call pushes the stack a little
 further down, and a long enough chain eventually uses more memory than was reserved for the stack.
@@ -763,13 +774,14 @@ it:
 
 Same 32-byte shape as `fact`, except this time there is no unused slot. Write the prologue, the two
 calls with their saves and reloads in between, and the epilogue. If it works, `a0` holds 25 when the
-program reaches `done`: `sos(3, 4) = 9 + 16`. Use the `stack` view while you're in there, it will
+program reaches `done`: `sos(3, 4) = 9 + 16`. Use the `Stack` view while you're in there, it will
 show you your own frame being built slot by slot, and a wrong offset is a lot easier to see there
 than in the registers.
 
 The solution sits next to it as
 [`05_stack_frames/sum_of_squares.s`](repo:programs/lessons/05_stack_frames/sum_of_squares.s), run
-configuration `05.3 (solution): sum of squares`, which opens with a breakpoint on `sos`.
+configuration `05.3 (solution): sum of squares`. It already has a breakpoint on `sos`, so click
+`Debug` and resume to get there.
 
 And that's the whole assembly chapter. You can now read and write RISC-V by hand: registers, memory,
 the stack, branches, sections, and functions that call other functions without losing their place.
@@ -893,8 +905,8 @@ register is one byte wide, and a character is one byte: 72 is `H` in ASCII, 105 
 newline. Writing eight bytes at once here would make no sense, we're feeding the device one
 character at a time.
 
-Let's test it in our IDE. Open the file, pick its run configuration, and press run, same as the
-lessons before. No debug mode needed this time: the console pops up and prints
+Let's test it in our IDE. Open the file, pick its run configuration, and click `Run`. No debug mode
+needed this time: the console pops up and prints
 
 ```text
 Hi
@@ -1385,7 +1397,7 @@ folder and can be opened in the browser too.
 
 ### From HLL to an executable
 
-When you press `build` on a HLL file in the IDE, the spine on the left side of the code lights up.
+When you press `Build` on a HLL file in the IDE, the spine on the left side of the code lights up.
 This spine shows you all the intermediate stages that the code goes through, from HLL code to an
 executable.
 
@@ -1442,11 +1454,12 @@ library does before and after `main`, and exactly where control moves between it
 Instruction stepping follows control flow, even when the next instruction belongs to a library.
 
 To watch it happen, open the [example](repo:programs/lessons/08_hll/compiler_pipeline.hll) and click
-`build`. The spine on the left lights up, and its buttons let you inspect the HLL, IR, assembly and
+`Build`. The spine on the left lights up, and its buttons let you inspect the HLL, IR, assembly and
 final ELF.
 
-Then click `Debug`, switch to `Disassembly`, select `instr` in the step menu and keep the step count at `1`. Execution
-begins in `_start`, which belongs to the standard library. Keep stepping and you will see it call
+Then click `Debug`, switch to `Disassembly`, open the step unit menu in the header (it says `Line`)
+and pick `Instr`. Now every step (F10) runs exactly one instruction. Execution begins in
+`_start`, which belongs to the standard library. Keep stepping and you will see it call
 `main`, where the instructions from our HLL file calculate `1 + 1`. When `main` returns, `a0`
 contains `2` and execution moves back into the standard library, which uses that value to stop the
 machine with exit code `2`.
@@ -1617,9 +1630,10 @@ sometimes still win in niche performance-critical scenarios.
 ### HLL examples
 
 The next few chapters use HLL, but they will focus on what happens below the source code rather than
-teaching general programming. For a practical language reference, open the `demo workspace` in the
-IDE and expand `programs/example`. Every folder there is a complete program with its own run
-configuration, so you can run, edit and experiment with the examples directly.
+teaching general programming. For a practical language reference, open the IDE, pick
+`Demo workspace` under `Files` and expand `programs/example`. Every folder there is a complete
+program with its own run configuration, so you can run, edit and experiment with the examples
+directly.
 
 Start with [core basics](repo:programs/example/core_basics/core_basics.hll) for declarations,
 functions and control flow. The rest of the folder divides the language into focused examples:
@@ -1668,8 +1682,8 @@ run configuration `09.3 (solution): fibonacci`.
 ## Runtimes
 
 Open the [`08: HLL compiler pipeline`](repo:programs/lessons/08_hll/compiler_pipeline.hll) example
-again and click debug, but instead of pressing run, advance one instruction at a time. The first
-instruction is not in `main`. You land in a file called
+again and click `Debug`, but instead of resuming, pick `Instr` as the step unit and advance one
+instruction at a time. The first instruction is not in `main`. You land in a file called
 [`runtime.hll`](repo:crates/os-runtime/stdlib/platform/hosted/runtime.hll). That's the *runtime*, a
 small piece of code that wraps your program so it can start and stop cleanly without you having to
 interact with any type of hardware or assembly.
@@ -1861,10 +1875,11 @@ main: () -> i32 {
 }
 ```
 
-Now, let's follow the whole path in the debugger. Click Debug, and choose `instr` as the step unit:
+Now, let's follow the whole path in the debugger. Click `Debug`, switch to `Disassembly` and choose
+`Instr` as the step unit. The ROM has no source file, so `Source` can't follow you all the way down:
 
 1. Step through `_start`, into `main`, and back to `_start`. (Here you can view how the stdlib dispatches println)
-2. Step into `sys.exit`. In the disassembly view, watch its inline assembly load the return value into `a0` and the
+2. Step into `sys.exit`. In `Disassembly`, watch its inline assembly load the return value into `a0` and the
    syscall number `93` into `a7`.
 3. Step into the `ecall`. Instead of halting immediately, the CPU jumps to the ROM handler.
 4. Continue stepping through the ROM until you reach the final two instructions:

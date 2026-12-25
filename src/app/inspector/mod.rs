@@ -9,7 +9,6 @@ mod widgets;
 
 pub(crate) use kernel::InspectCache;
 pub(crate) use machine::CacheGrid;
-#[cfg(test)]
 pub(crate) use machine::frame_symbol;
 
 use super::{FullStackApp, chrome, metrics};

@@ -438,8 +438,8 @@ impl FullStackApp {
                     // Return addresses point after the call; probe the call site.
                     let probe = if i == 0 { pc } else { pc.saturating_sub(4) };
                     let symbol = live
-                        .symbol_near(probe)
-                        .map(|(name, _)| frame_symbol(name).to_owned())
+                        .function_near(probe)
+                        .map(|name| frame_symbol(name).to_owned())
                         .unwrap_or_else(|| format!("{pc:#x}"));
                     let loc = live
                         .source_for_pc(probe)
