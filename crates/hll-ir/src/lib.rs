@@ -6,10 +6,12 @@
 )]
 
 pub mod block;
+pub mod cfg;
 pub mod instruction;
 pub mod ops;
 pub mod program;
 pub mod types;
+mod value_checks;
 pub mod values;
 pub mod verify;
 

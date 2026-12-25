@@ -1,3 +1,4 @@
+use crate::value_checks::{self, ModuleTypes};
 use crate::{IrFunction, IrInstruction, IrProgram, IrRegister, IrTerminator, IrType};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -23,6 +24,12 @@ pub enum VerifierInvariant {
     ReturnValueRequired,
     ReturnValueForbidden,
     UndefinedValue,
+    UseBeforeDefinition,
+    MisplacedPhi,
+    PhiEdgeMismatch,
+    UnsupportedOperation,
+    OperandTypeMismatch,
+    CallMismatch,
 }
 
 impl VerifierInvariant {
@@ -45,6 +52,12 @@ impl VerifierInvariant {
             Self::ReturnValueRequired => "IR015",
             Self::ReturnValueForbidden => "IR016",
             Self::UndefinedValue => "IR017",
+            Self::UseBeforeDefinition => "IR018",
+            Self::MisplacedPhi => "IR019",
+            Self::PhiEdgeMismatch => "IR020",
+            Self::UnsupportedOperation => "IR021",
+            Self::OperandTypeMismatch => "IR022",
+            Self::CallMismatch => "IR023",
         }
     }
 }
@@ -137,13 +150,13 @@ impl fmt::Display for VerifierErrors {
 impl std::error::Error for VerifierErrors {}
 
 #[derive(Default)]
-struct ErrorCollector {
+pub(crate) struct ErrorCollector {
     errors: Vec<VerifierError>,
     truncated: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DefinitionKind {
+pub(crate) enum DefinitionKind {
     Parameter,
     StackLocal,
     Value,
@@ -155,12 +168,16 @@ struct Definition {
 }
 
 impl ErrorCollector {
-    fn push(&mut self, error: VerifierError) {
+    pub(crate) fn push(&mut self, error: VerifierError) {
         if self.errors.len() < MAX_ERRORS {
             self.errors.push(error);
         } else {
             self.truncated = true;
         }
+    }
+
+    fn count(&self) -> usize {
+        self.errors.len() + usize::from(self.truncated)
     }
 
     fn finish(self) -> Result<(), VerifierErrors> {
@@ -197,11 +214,12 @@ pub fn verify_program(program: &IrProgram) -> Result<(), VerifierErrors> {
         .iter()
         .map(|alias| (alias.name.clone(), alias.ty.clone()))
         .collect::<HashMap<_, _>>();
+    let module = ModuleTypes::new(program);
     for function in &program.functions {
         let return_is_void = types_valid
             .then(|| crate::type_resolves_to_void(&function.return_type, &aliases).ok())
             .flatten();
-        check_function(function, return_is_void, &mut errors);
+        check_function(function, return_is_void, &module, &mut errors);
     }
 
     errors.finish()
@@ -214,7 +232,12 @@ pub fn verify_function(function: &IrFunction) -> Result<(), VerifierErrors> {
         _ => Some(false),
     };
     let mut errors = ErrorCollector::default();
-    check_function(function, return_is_void, &mut errors);
+    check_function(
+        function,
+        return_is_void,
+        &ModuleTypes::default(),
+        &mut errors,
+    );
     errors.finish()
 }
 
@@ -331,8 +354,10 @@ fn check_name(name: &str, kind: &str, errors: &mut ErrorCollector) {
 fn check_function(
     function: &IrFunction,
     return_is_void: Option<bool>,
+    module: &ModuleTypes<'_>,
     errors: &mut ErrorCollector,
 ) {
+    let reported = errors.count();
     if function.name.is_empty() {
         errors.push(VerifierError {
             invariant: VerifierInvariant::EmptyIdentity,
@@ -435,6 +460,10 @@ fn check_function(
         if let Some(crate::IrValue::Register(reg)) = operand {
             check(reg);
         }
+    }
+    // The later checks trust the structure, and would only repeat these errors.
+    if errors.count() == reported {
+        value_checks::check(function, module, errors);
     }
 }
 
@@ -546,7 +575,9 @@ fn check_target(
     }
 }
 
-fn instruction_definition(instruction: &IrInstruction) -> Option<(&IrRegister, DefinitionKind)> {
+pub(crate) fn instruction_definition(
+    instruction: &IrInstruction,
+) -> Option<(&IrRegister, DefinitionKind)> {
     match instruction {
         IrInstruction::Alloc { dest, .. } => Some((dest, DefinitionKind::StackLocal)),
         IrInstruction::HeapAlloc { dest, .. }
@@ -592,7 +623,7 @@ fn program_error(invariant: VerifierInvariant, message: String) -> VerifierError
     }
 }
 
-fn block_error(
+pub(crate) fn block_error(
     function: &IrFunction,
     block: &crate::IrBlock,
     invariant: VerifierInvariant,

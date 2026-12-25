@@ -498,11 +498,32 @@ Stable structural invariant codes are:
 | `IR015` | Missing non-void return value |
 | `IR016` | Value returned from a void function |
 | `IR017` | Register operand has no parameter or instruction definition |
+| `IR018` | Value not defined on every path to its use |
+| `IR019` | Phi after a non-phi instruction |
+| `IR020` | Phi values do not match the block's predecessors |
+| `IR021` | Operation not defined for its type |
+| `IR022` | Operand has the wrong kind of value |
+| `IR023` | Call passes the wrong number of arguments |
 
-The RV64 backend invokes structural and definition-existence verification before all lowering. Type
-layout validation remains unconditional. Globals use their type alignment rather than their size. Final structured instruction selection is checked against
-the configured ISA profile. Instruction typing, def-use, phi-edge, dominance, call, and authored
-inline-assembly legality checks are added by later verifier layers.
+`IR018` to `IR023` run only on functions whose structure is valid. Their rules are:
+
+- A computed value must dominate its uses. A phi value must be available at the end of its
+  predecessor. Parameters and `stack_alloc` slots exist for the whole call, and unreachable blocks
+  are exempt from the dominance rule.
+- Phis come first in their block and have exactly one value for each distinct predecessor.
+- Math, comparison, unary, cast and phi types are scalar. Floats support only `add`, `sub`, `mul`,
+  `div`, `sdiv`, `neg`, comparisons and casts.
+- Operands are compared by kind: word (integer or pointer), `f32`, `f64` or composite. Integer
+  widths and pointees are not compared. A stack slot is a word (its address) or a composite (its
+  bytes). Call arguments and return values may also be a pointer to the composite.
+- A float constant takes its width from the operation, parameter or return type that uses it.
+- Calls to functions declared or defined in the module, and calls through a typed function
+  pointer, match the parameter count and kinds. Other callees are resolved by the linker.
+
+The RV64 backend runs the verifier before all lowering, so it also covers optimizer output. Type
+layout validation remains unconditional. Globals use their type alignment rather than their size.
+Final structured instruction selection is checked against the configured ISA profile. Authored
+inline-assembly legality is not verified yet.
 
 ### 9.1 Backend assumption ownership
 
