@@ -15,8 +15,8 @@ use crate::cpu::architectural::ArchitecturalState;
 use crate::cpu::csr::CsrSnapshot;
 use crate::cpu::decoder::decode as decode_insn;
 use crate::cpu::hazard_unit::{
-    compute_forwarding, insn_frs1, insn_frs2, insn_is_atomic, insn_is_fp_dest, insn_is_load,
-    insn_rd, insn_rs1, insn_rs2, load_use_hazard,
+    compute_forwarding, insn_frs1, insn_frs2, insn_frs3, insn_is_atomic, insn_is_fp_dest,
+    insn_is_load, insn_rd, insn_rs1, insn_rs2, load_use_hazard,
 };
 use crate::cpu::interrupts;
 use crate::cpu::mmu;
@@ -303,6 +303,7 @@ impl Pipeline {
                 entry.rs2_val = self.architectural.registers().read_x(entry.rs2);
                 entry.frs1_val = self.architectural.registers().read_f_bits(entry.frs1);
                 entry.frs2_val = self.architectural.registers().read_f_bits(entry.frs2);
+                entry.frs3_val = self.architectural.registers().read_f_bits(entry.frs3);
                 entry
             });
             self.last_cycle = CpuPipelineFeed {
@@ -325,7 +326,7 @@ impl Pipeline {
 
         // ---- Hazard detection -----------------------------------------------
         let stall = match (old_id_ex.as_ref(), old_if_id.as_ref()) {
-            (Some(id_ex), Some(if_id)) => load_use_hazard(id_ex, if_id.rs1, if_id.rs2),
+            (Some(id_ex), Some(if_id)) => load_use_hazard(id_ex, if_id),
             _ => false,
         };
 
@@ -462,6 +463,7 @@ impl Pipeline {
 
         let frs1 = insn_frs1(&insn);
         let frs2 = insn_frs2(&insn);
+        let frs3 = insn_frs3(&insn);
 
         Ok(Some(IDEXReg {
             pc: if_id.pc,
@@ -470,11 +472,13 @@ impl Pipeline {
             rs2_val: self.architectural.registers().read_x(rs2),
             frs1_val: self.architectural.registers().read_f_bits(frs1),
             frs2_val: self.architectural.registers().read_f_bits(frs2),
+            frs3_val: self.architectural.registers().read_f_bits(frs3),
             insn,
             rs1,
             rs2,
             frs1,
             frs2,
+            frs3,
             rd,
             is_fp_dest,
             is_load,
@@ -503,6 +507,7 @@ impl Pipeline {
             (id_ex.rs2, fwd.rs2),
             (id_ex.frs1, fwd.frs1),
             (id_ex.frs2, fwd.frs2),
+            (id_ex.frs3, fwd.frs3),
         );
         let exec_result =
             execute::execute(&id_ex.insn, &operands, self.architectural.csrs(), id_ex.pc);

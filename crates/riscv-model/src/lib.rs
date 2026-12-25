@@ -900,14 +900,18 @@ impl InstructionId {
                 destination: Some(Fp),
                 ..RegisterUse::NONE
             },
-            FleS | FleD | FltS | FltD | FeqS | FeqD | FcvtWS | FcvtWuS | FcvtLS | FcvtLuS
-            | FcvtWD | FcvtWuD | FcvtLD | FcvtLuD | FmvXW | FmvXD | FclassS | FclassD => {
-                RegisterUse {
-                    source1: Some(Fp),
-                    destination: Some(Int),
-                    ..RegisterUse::NONE
-                }
-            }
+            FleS | FleD | FltS | FltD | FeqS | FeqD => RegisterUse {
+                source1: Some(Fp),
+                source2: Some(Fp),
+                destination: Some(Int),
+                ..RegisterUse::NONE
+            },
+            FcvtWS | FcvtWuS | FcvtLS | FcvtLuS | FcvtWD | FcvtWuD | FcvtLD | FcvtLuD | FmvXW
+            | FmvXD | FclassS | FclassD => RegisterUse {
+                source1: Some(Fp),
+                destination: Some(Int),
+                ..RegisterUse::NONE
+            },
             FmaddS | FmaddD | FmsubS | FmsubD | FnmsubS | FnmsubD | FnmaddS | FnmaddD => {
                 RegisterUse {
                     source1: Some(Fp),
@@ -1275,6 +1279,7 @@ mod tests {
 
         let compare = InstructionId::FltD.register_use();
         assert_eq!(compare.source1, Some(RegisterFile::FloatingPoint));
+        assert_eq!(compare.source2, Some(RegisterFile::FloatingPoint));
         assert_eq!(compare.destination, Some(RegisterFile::Integer));
     }
 

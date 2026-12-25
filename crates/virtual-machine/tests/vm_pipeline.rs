@@ -458,3 +458,80 @@ fn predictor_stats_tracked() {
     let ps = cpu.predictor_stats();
     assert!(ps.total >= 1, "predictor must track at least one branch");
 }
+
+// Runs `consumer` with f1 = 1.5, f2 = 2.5 and f3 = 4.0, writing operand `last` either `gap`
+// instructions before it or, when `load` is set, from memory. Returns x18 and f18.
+fn fp_consumer_result(consumer: u32, last: u32, load: bool, double: bool, gap: usize) -> [u64; 2] {
+    const ADDI_NOP: u32 = 0x13;
+    let bits = |value: f64| {
+        if double {
+            value.to_bits()
+        } else {
+            0xffff_ffff_0000_0000 | u64::from((value as f32).to_bits())
+        }
+    };
+    let mut bus = SystemBus::new(generate_rom_image());
+    let data = RAM_BASE + 0x1000;
+    for (index, value) in [1.5, 2.5, 4.0].into_iter().enumerate() {
+        bus.write_doubleword(data + index as u64 * 8, bits(value))
+            .expect("operand");
+    }
+    // x5 = data; ld x6..x8 and fld f1..f3 from it.
+    let ld = |rd: u32, index: u32| ((index * 8) << 20) | (5 << 15) | (3 << 12) | (rd << 7) | 0x03;
+    let fld = |rd: u32, index: u32| ((index * 8) << 20) | (5 << 15) | (3 << 12) | (rd << 7) | 0x07;
+    let fmv = |rd: u32| 0xf200_0053 | ((rd + 5) << 15) | (rd << 7);
+    let mut words = vec![0x297, addi(6, 0, 1), 0x00c3_1313, add(5, 5, 6)];
+    words.extend((0..3).map(|index| ld(6 + index, index)));
+    words.extend(
+        (1..4)
+            .filter(|&reg| reg != last)
+            .map(|reg| fld(reg, reg - 1)),
+    );
+    words.extend([ADDI_NOP; 5]);
+    words.push(if load { fld(last, last - 1) } else { fmv(last) });
+    words.extend(vec![ADDI_NOP; gap]);
+    words.push(consumer);
+    words.extend([ADDI_NOP; 8]);
+    let mut cpu = load_program(&mut bus, RAM_BASE, &words);
+    run_n(&mut cpu, &mut bus, words.len() as u64 + 8);
+    [cpu.peek_reg(18), cpu.peek_fp_reg(18)]
+}
+
+#[test]
+fn every_fp_source_sees_a_result_from_the_instruction_before() {
+    let op = |funct7: u32, rm: u32, fmt: u32| {
+        ((funct7 | fmt) << 25) | (2 << 20) | (1 << 15) | (rm << 12) | (18 << 7) | 0x53
+    };
+    let fused = |opcode: u32, fmt: u32| {
+        (3 << 27) | (fmt << 25) | (2 << 20) | (1 << 15) | (18 << 7) | opcode
+    };
+    for fmt in [0, 1] {
+        let mut consumers = vec![
+            (op(0x00, 0, fmt), 2), // fadd
+            (op(0x04, 0, fmt), 2), // fsub
+            (op(0x08, 0, fmt), 2), // fmul
+            (op(0x0c, 0, fmt), 2), // fdiv
+            (op(0x10, 1, fmt), 2), // fsgnjn
+            (op(0x14, 1, fmt), 2), // fmax
+            (op(0x50, 0, fmt), 2), // fle
+            (op(0x50, 1, fmt), 2), // flt
+            (op(0x50, 2, fmt), 2), // feq
+        ];
+        consumers.extend([0x43, 0x47, 0x4b, 0x4f].map(|opcode| (fused(opcode, fmt), 3)));
+        for (consumer, sources) in consumers {
+            for last in 1..=sources {
+                for load in [false, true] {
+                    let run = |gap| fp_consumer_result(consumer, last, load, fmt == 1, gap);
+                    let expected = run(5);
+                    for gap in 0..3 {
+                        assert_eq!(
+                            run(gap),
+                            expected,
+                            "{consumer:#010x}: f{last} written {gap} instructions earlier, load: {load}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

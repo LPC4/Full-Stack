@@ -2,7 +2,7 @@
 //! bubble; RAW hazards resolve by forwarding from EX/MEM and MEM/WB.
 
 use crate::cpu::decoder::DecodedInsn;
-use crate::cpu::pipeline::registers::{EXMEMReg, IDEXReg, MEMWBReg};
+use crate::cpu::pipeline::registers::{EXMEMReg, IDEXReg, IFIDReg, MEMWBReg};
 use riscv_model::RegisterFile;
 
 // --- Register-number extraction helpers ---
@@ -114,6 +114,14 @@ pub fn insn_frs2(insn: &DecodedInsn) -> usize {
     }
 }
 
+/// Third floating-point source register of a decoded instruction; 0 = none.
+pub fn insn_frs3(insn: &DecodedInsn) -> usize {
+    match insn {
+        DecodedInsn::FMac { rs3, .. } => *rs3,
+        _ => 0,
+    }
+}
+
 /// True when the instruction is a (potentially FP) memory load.
 pub fn insn_is_load(insn: &DecodedInsn) -> bool {
     insn.instruction_id().is_some_and(|id| id.is_load())
@@ -134,8 +142,8 @@ pub fn insn_is_fp_dest(insn: &DecodedInsn) -> bool {
 // --- Load-use hazard detection ---
 
 /// Returns true if `id_ex` is a load whose result is needed by the instruction
-/// currently in the IF/ID register (identified by its raw-word rs1/rs2 fields).
-pub fn load_use_hazard(id_ex: &IDEXReg, if_id_rs1: usize, if_id_rs2: usize) -> bool {
+/// currently in the IF/ID register (identified by its raw-word register fields).
+pub fn load_use_hazard(id_ex: &IDEXReg, if_id: &IFIDReg) -> bool {
     if !(id_ex.is_load || id_ex.is_fp_load) {
         return false;
     }
@@ -143,7 +151,9 @@ pub fn load_use_hazard(id_ex: &IDEXReg, if_id_rs1: usize, if_id_rs2: usize) -> b
     if id_ex.rd == 0 && !id_ex.is_fp_load {
         return false;
     }
-    id_ex.rd == if_id_rs1 || id_ex.rd == if_id_rs2
+    // Only a fused multiply-add (opcodes 0x43, 0x47, 0x4b and 0x4f) has a third source.
+    let rs3 = (if_id.raw & 0x73 == 0x43).then_some((if_id.raw >> 27) as usize);
+    id_ex.rd == if_id.rs1 || id_ex.rd == if_id.rs2 || Some(id_ex.rd) == rs3
 }
 
 // --- Data forwarding ---
@@ -153,9 +163,10 @@ pub struct ForwardedValues {
     pub rs2: u64,
     pub frs1: u64,
     pub frs2: u64,
+    pub frs3: u64,
 }
 
-/// The rs1/rs2/frs1/frs2 values for EX with forwarding applied: EX/MEM (newest producer)
+/// The rs1/rs2/frs1/frs2/frs3 values for EX with forwarding applied: EX/MEM (newest producer)
 /// beats MEM/WB, and load results skip EX/MEM since their data only exists after MEM.
 pub fn compute_forwarding(
     ex_mem: Option<&EXMEMReg>,
@@ -166,6 +177,7 @@ pub fn compute_forwarding(
     let mut rs2 = id_ex.rs2_val;
     let mut frs1 = id_ex.frs1_val;
     let mut frs2 = id_ex.frs2_val;
+    let mut frs3 = id_ex.frs3_val;
 
     // MEM/WB -> EX (lower priority). Only integer dests skip rd == 0: x0 is
     // hardwired zero, but f0 is a real register whose results must forward.
@@ -185,6 +197,9 @@ pub fn compute_forwarding(
             }
             if mw.rd == id_ex.frs2 {
                 frs2 = mw.fwd_val;
+            }
+            if mw.rd == id_ex.frs3 {
+                frs3 = mw.fwd_val;
             }
         }
     }
@@ -209,6 +224,9 @@ pub fn compute_forwarding(
             if em.rd == id_ex.frs2 {
                 frs2 = em.fwd_val;
             }
+            if em.rd == id_ex.frs3 {
+                frs3 = em.fwd_val;
+            }
         }
     }
 
@@ -217,6 +235,7 @@ pub fn compute_forwarding(
         rs2,
         frs1,
         frs2,
+        frs3,
     }
 }
 

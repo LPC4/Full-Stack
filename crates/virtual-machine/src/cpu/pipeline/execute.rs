@@ -13,6 +13,7 @@ pub(crate) struct ExecuteOperands<'a> {
     rs2: (usize, u64),
     frs1: (usize, u64),
     frs2: (usize, u64),
+    frs3: (usize, u64),
 }
 
 impl<'a> ExecuteOperands<'a> {
@@ -22,6 +23,7 @@ impl<'a> ExecuteOperands<'a> {
         rs2: (usize, u64),
         frs1: (usize, u64),
         frs2: (usize, u64),
+        frs3: (usize, u64),
     ) -> Self {
         Self {
             registers,
@@ -29,6 +31,7 @@ impl<'a> ExecuteOperands<'a> {
             rs2,
             frs1,
             frs2,
+            frs3,
         }
     }
 
@@ -49,6 +52,8 @@ impl<'a> ExecuteOperands<'a> {
             self.frs1.1
         } else if reg == self.frs2.0 {
             self.frs2.1
+        } else if reg == self.frs3.0 {
+            self.frs3.1
         } else {
             self.registers.read_f_bits(reg)
         }
@@ -1116,7 +1121,7 @@ mod tests {
         let mut registers = Registers::new();
         registers.write_x(1, 10);
         registers.write_x(2, 20);
-        let operands = ExecuteOperands::new(&registers, (1, 40), (2, 2), (0, 0), (0, 0));
+        let operands = ExecuteOperands::new(&registers, (1, 40), (2, 2), (0, 0), (0, 0), (0, 0));
         let csrs = CsrFile::new();
         let insn = DecodedInsn::Alu {
             funct3: 0,
@@ -1151,6 +1156,7 @@ mod tests {
             (0, 0),
             (1, 1.5f64.to_bits()),
             (2, 2.25f64.to_bits()),
+            (0, 0),
         );
         let csrs = CsrFile::new();
         let insn = DecodedInsn::FOp {
@@ -1180,8 +1186,14 @@ mod tests {
     #[test]
     fn x0_stays_zero_when_an_operand_slot_targets_it() {
         let registers = Registers::new();
-        let operands =
-            ExecuteOperands::new(&registers, (0, u64::MAX), (0, u64::MAX), (0, 0), (0, 0));
+        let operands = ExecuteOperands::new(
+            &registers,
+            (0, u64::MAX),
+            (0, u64::MAX),
+            (0, 0),
+            (0, 0),
+            (0, 0),
+        );
         let csrs = CsrFile::new();
         let insn = DecodedInsn::AluImm {
             funct3: 0,

@@ -3,7 +3,7 @@
 use crate::bus::SystemBus;
 use crate::cpu::architectural::ArchitecturalState;
 use crate::cpu::decoder;
-use crate::cpu::hazard_unit::{insn_frs1, insn_frs2, insn_rs1, insn_rs2};
+use crate::cpu::hazard_unit::{insn_frs1, insn_frs2, insn_frs3, insn_rs1, insn_rs2};
 use crate::cpu::interrupts;
 use crate::cpu::mmu;
 use crate::cpu::pipeline::execute::{self, ExecuteOperands};
@@ -84,12 +84,14 @@ impl FunctionalCore {
         let rs2 = insn_rs2(&instruction);
         let frs1 = insn_frs1(&instruction);
         let frs2 = insn_frs2(&instruction);
+        let frs3 = insn_frs3(&instruction);
         let operands = ExecuteOperands::new(
             registers,
             (rs1, registers.read_x(rs1)),
             (rs2, registers.read_x(rs2)),
             (frs1, registers.read_f_bits(frs1)),
             (frs2, registers.read_f_bits(frs2)),
+            (frs3, registers.read_f_bits(frs3)),
         );
         let executed =
             match execute::execute(&instruction, &operands, self.architectural.csrs(), pc) {
