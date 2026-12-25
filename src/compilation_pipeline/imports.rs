@@ -124,7 +124,7 @@ impl CompilationPipeline {
 
     pub(super) fn resolve_modules(&self, source: &str) -> Result<ResolvedModules, Vec<Diagnostic>> {
         let mut state = ImportInterfaceState::default();
-        let Ok(module) = hll_to_ir::imports::ParsedModule::parse(source) else {
+        let Ok(module) = self.parse_module(source) else {
             return Ok(ResolvedModules {
                 prelude: None,
                 aliases: std::collections::HashMap::new(),
@@ -213,7 +213,8 @@ impl CompilationPipeline {
         }
 
         state.visiting.push(identity.clone());
-        let module = hll_to_ir::imports::ParsedModule::parse(&resolved.source)
+        let module = self
+            .parse_module(&resolved.source)
             .map_err(|msg| vec![Diagnostic::new(DiagnosticLevel::Error, msg)])?;
         let dependency_imports = module
             .interface_imports()
@@ -268,7 +269,7 @@ impl CompilationPipeline {
             }
             state.prelude.push_str(
                 &module
-                    .into_interface(&prefix, &dependency_aliases, self.target_mode)
+                    .interface(&prefix, &dependency_aliases, self.target_mode)
                     .map_err(|msg| {
                         vec![Diagnostic::new(
                             DiagnosticLevel::Error,

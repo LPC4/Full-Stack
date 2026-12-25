@@ -1,6 +1,6 @@
 use crate::compilation_pipeline::{
-    BinaryOutput, CompilationError, CompilationPipeline, PipelineFailure, PipelineResult,
-    TargetMode,
+    BinaryOutput, CompilationError, CompilationPipeline, CompilerDatabase, PipelineFailure,
+    PipelineResult, TargetMode, UnitError,
 };
 use asm_to_binary::assembler::link_layout::LinkLayout;
 use asm_to_binary::{AssembledOutput, LinkerError};
@@ -394,16 +394,21 @@ impl BuildExecutor {
     }
 
     pub fn build(manifest: &BuildManifest) -> Result<BuildArtifacts, BuildError> {
-        Self::build_inner(manifest, CompilationPipeline::compile_stdlib_objects, None)
+        Self::build_with(manifest, &CompilerDatabase::new())
     }
 
-    /// Capture the root's display stages while building with the supplied per-mode stdlib.
-    pub fn preview(
+    /// Build with the units and standard library already in `database`.
+    pub fn build_with(
         manifest: &BuildManifest,
-        provide: impl FnOnce(TargetMode) -> Result<Vec<(String, AssembledOutput)>, CompilationError>,
-    ) -> PipelineResult {
+        database: &CompilerDatabase,
+    ) -> Result<BuildArtifacts, BuildError> {
+        Self::build_inner(manifest, database, None)
+    }
+
+    /// Capture the root's display stages while building with `database`.
+    pub fn preview(manifest: &BuildManifest, database: &CompilerDatabase) -> PipelineResult {
         let mut stages = PipelineResult::default();
-        match Self::build_inner(manifest, provide, Some(&mut stages)) {
+        match Self::build_inner(manifest, database, Some(&mut stages)) {
             Ok(artifacts) => {
                 stages.binary = Some(BinaryOutput {
                     assembled: artifacts.linked,
@@ -421,13 +426,17 @@ impl BuildExecutor {
 
     fn build_inner(
         manifest: &BuildManifest,
-        provide: impl FnOnce(TargetMode) -> Result<Vec<(String, AssembledOutput)>, CompilationError>,
+        database: &CompilerDatabase,
         stages: Option<&mut PipelineResult>,
     ) -> Result<BuildArtifacts, BuildError> {
         let stdlib = match manifest.stdlib {
             StdlibPolicy::None => Vec::new(),
-            StdlibPolicy::ForTarget => provide(manifest.target).map_err(BuildError::Compile)?,
-            StdlibPolicy::Explicit(mode) => provide(mode).map_err(BuildError::Compile)?,
+            StdlibPolicy::ForTarget => database
+                .stdlib_objects(manifest.target)
+                .map_err(BuildError::Compile)?,
+            StdlibPolicy::Explicit(mode) => {
+                database.stdlib_objects(mode).map_err(BuildError::Compile)?
+            }
         };
         let plan = Self::plan(manifest);
         let mut units: Vec<BuiltUnit> = Vec::new();
@@ -447,6 +456,7 @@ impl BuildExecutor {
 
         let root = manifest.root.load()?;
         let mut pipeline = Self::pipeline_for(manifest);
+        pipeline.set_database(Some(database.clone()));
         pipeline.set_current_source_path(root.source_path.clone());
 
         if root.is_asm() {
@@ -572,12 +582,12 @@ impl BuildExecutor {
         stages: Option<&mut PipelineResult>,
     ) -> Result<BuiltUnit, BuildError> {
         pipeline.set_artifact_stem(Some(source.name.clone()));
-        let tokens = pipeline
-            .compile_unit_tokens(&source.source, stages)
-            .map_err(BuildError::Compile)?;
         let assembled = pipeline
-            .assemble_named(&source.name, &tokens)
-            .map_err(|err| BuildError::Assemble(err.message))?;
+            .compile_unit(&source.name, &source.source, stages)
+            .map_err(|error| match error {
+                UnitError::Compile(error) => BuildError::Compile(error),
+                UnitError::Assemble(error) => BuildError::Assemble(error.message),
+            })?;
         Ok(BuiltUnit {
             name: source.name.clone(),
             assembled,

@@ -5,6 +5,7 @@ use asm_to_binary::assembler::link_layout::LinkLayout;
 use asm_to_binary::assembler::{Assembler, AssemblerError};
 use asm_to_binary::rv_instruction::RvInstruction;
 use asm_to_binary::{AssembledOutput, LinkerError, ObjectLinker};
+use hll_to_ir::imports::ParsedModule;
 use hll_to_ir::{CompileConfig, HllCompiler, IrProgram, IrType, OptOptions, optimize_ir};
 pub use hll_to_ir::{Diagnostic, DiagnosticLevel, TargetMode};
 use ir_to_asm::{CodegenError, CompilerRv64};
@@ -13,8 +14,12 @@ use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 mod artifacts;
+mod database;
+#[cfg(test)]
+mod database_tests;
 mod executable;
 mod fs_image;
 mod imports;
@@ -24,6 +29,8 @@ mod metrics;
 mod result;
 
 use artifacts::sanitize_artifact_component;
+use database::UnitKey;
+pub use database::{CompilerDatabase, DatabaseStats};
 pub use executable::*;
 pub use fs_image::*;
 pub use imports::bundled_module_source;
@@ -43,6 +50,7 @@ pub const DEFAULT_ARTIFACT_DIRECTORY: &str = "out";
 /// registry or filesystem. `None` means the name is unknown.
 pub type ModuleResolver = Box<dyn Fn(&str) -> Option<String>>;
 
+#[derive(Clone, PartialEq, Eq)]
 struct ResolvedModules {
     prelude: Option<String>,
     aliases: std::collections::HashMap<String, hll_to_ir::imports::ModuleAlias>,
@@ -53,6 +61,11 @@ struct ResolvedModuleSource {
     source: String,
     source_path: Option<PathBuf>,
     is_stdlib: bool,
+}
+
+pub(crate) enum UnitError {
+    Compile(CompilationError),
+    Assemble(AssemblerError),
 }
 
 pub struct CompilationPipeline {
@@ -79,6 +92,7 @@ pub struct CompilationPipeline {
     register_allocation: bool,
     omit_frame_pointer: bool,
     optimize: OptOptions,
+    database: Option<CompilerDatabase>,
 }
 
 impl Default for CompilationPipeline {
@@ -110,6 +124,7 @@ impl CompilationPipeline {
             register_allocation: true,
             omit_frame_pointer: true,
             optimize: OptOptions::none(),
+            database: None,
         }
     }
 
@@ -135,6 +150,7 @@ impl CompilationPipeline {
             register_allocation: true,
             omit_frame_pointer: true,
             optimize: OptOptions::none(),
+            database: None,
         }
     }
 
@@ -225,6 +241,18 @@ impl CompilationPipeline {
         self.mangle_in_closure = enabled;
     }
 
+    /// Reuse compiled units from `database`. Builds that write artifacts still compile everything.
+    pub fn set_database(&mut self, database: Option<CompilerDatabase>) {
+        self.database = database;
+    }
+
+    fn parse_module(&self, source: &str) -> Result<Rc<ParsedModule>, String> {
+        match &self.database {
+            Some(database) => database.parsed_module(source),
+            None => ParsedModule::parse(source).map(Rc::new),
+        }
+    }
+
     fn module_key(path: &str) -> &str {
         path.trim_start_matches("./")
     }
@@ -270,6 +298,15 @@ impl CompilationPipeline {
         capture_debug: bool,
     ) -> Result<hll_to_ir::HllOutput, Vec<Diagnostic>> {
         let resolved = self.resolve_modules(source)?;
+        self.lower_resolved(source, resolved, capture_debug)
+    }
+
+    fn lower_resolved(
+        &self,
+        source: &str,
+        resolved: ResolvedModules,
+        capture_debug: bool,
+    ) -> Result<hll_to_ir::HllOutput, Vec<Diagnostic>> {
         let compiler = HllCompiler::new(CompileConfig {
             target: self.target_mode,
             strict: self.run_semantic_analysis,
@@ -353,7 +390,15 @@ impl CompilationPipeline {
     /// Capture display stages without assembling or linking a standalone root.
     #[track_caller]
     pub fn run_to_assembly(&self, source: &str) -> PipelineResult {
-        let out = match self.lower(source, true) {
+        self.capture_stages(self.lower(source, true))
+    }
+
+    #[track_caller]
+    fn capture_stages(
+        &self,
+        lowered: Result<hll_to_ir::HllOutput, Vec<Diagnostic>>,
+    ) -> PipelineResult {
+        let out = match lowered {
             Ok(out) => out,
             Err(diags) => {
                 return PipelineResult {
@@ -577,13 +622,76 @@ impl CompilationPipeline {
         self.compile_closure(primary_name, primary_src, None)
     }
 
-    pub(crate) fn compile_unit_tokens<'a>(
+    /// Compile and assemble one unit, reusing the database's object when every input matches.
+    pub(crate) fn compile_unit(
+        &self,
+        name: &str,
+        source: &str,
+        mut stages: Option<&mut PipelineResult>,
+    ) -> Result<AssembledOutput, UnitError> {
+        let database = self
+            .database
+            .as_ref()
+            .filter(|_| !self.write_artifacts && self.type_prelude.is_empty());
+        let resolved = match self.resolve_modules(source) {
+            Ok(resolved) => resolved,
+            Err(diagnostics) => {
+                if let Some(stages) = stages {
+                    stages.diagnostics.clone_from(&diagnostics);
+                }
+                return Err(UnitError::Compile(CompilationError::DiagnosticErrors(
+                    diagnostics,
+                )));
+            }
+        };
+        let cached = database.map(|database| (database, self.unit_key(source, resolved.clone())));
+        if let Some((database, key)) = &cached
+            && let Some(object) = database.find(key, stages.as_deref_mut())
+        {
+            return Ok(object);
+        }
+        let tokens = self
+            .unit_tokens(source, resolved, stages.as_deref_mut())
+            .map_err(UnitError::Compile)?;
+        let object = self
+            .assemble_named(name, &tokens)
+            .map_err(UnitError::Assemble)?;
+        drop(tokens);
+        if let Some((database, key)) = cached {
+            database.insert(key, object.clone(), stages.map(|stages| stages.clone()));
+        }
+        Ok(object)
+    }
+
+    fn unit_key(&self, source: &str, modules: ResolvedModules) -> UnitKey {
+        UnitKey {
+            source: source.to_owned(),
+            source_file: self.config_source_file(),
+            modules,
+            mangle_prefix: self
+                .mangle_modules
+                .then(|| self.current_module_prefix.clone())
+                .flatten(),
+            string_prefix: self.string_prefix.clone(),
+            entry: self.effective_entry_point().to_owned(),
+            target: self.target_mode,
+            strict: self.run_semantic_analysis,
+            peephole: self.peephole,
+            register_allocation: self.register_allocation,
+            omit_frame_pointer: self.omit_frame_pointer,
+            optimize: self.optimize,
+        }
+    }
+
+    fn unit_tokens<'a>(
         &self,
         source: &str,
+        resolved: ResolvedModules,
         stages: Option<&'a mut PipelineResult>,
     ) -> Result<std::borrow::Cow<'a, [RvInstruction]>, CompilationError> {
+        let lowered = self.lower_resolved(source, resolved, stages.is_some());
         if let Some(stages) = stages {
-            *stages = self.run_to_assembly(source);
+            *stages = self.capture_stages(lowered);
             if let Some(asm) = &stages.asm {
                 return Ok(std::borrow::Cow::Borrowed(&asm.tokens));
             }
@@ -594,9 +702,15 @@ impl CompilationPipeline {
                 stages.diagnostics.clone(),
             ));
         }
-        let result = self.compile(source)?;
+        let out = lowered.map_err(CompilationError::DiagnosticErrors)?;
+        if self.write_artifacts {
+            let stem = self
+                .current_artifact_stem()
+                .unwrap_or_else(|| self.default_artifact_stem(Location::caller(), "ir", source));
+            self.write_text_artifact("ir", &stem, ".ir", &out.ir.to_string());
+        }
         let (_, tokens) = self
-            .compile_ir_to_assembly_with_tokens(&result.ir_program)
+            .compile_ir_to_assembly_with_tokens(&out.ir)
             .map_err(CompilationError::Codegen)?;
         Ok(std::borrow::Cow::Owned(tokens))
     }
@@ -652,9 +766,13 @@ impl CompilationPipeline {
                 } else {
                     None
                 };
-                let tokens = self.compile_unit_tokens(source, display)?;
-                self.assemble_named(module_name, &tokens)
-                    .map_err(|e| CompilationError::FreestandingErrors(vec![e.message]))
+                self.compile_unit(module_name, source, display)
+                    .map_err(|error| match error {
+                        UnitError::Compile(error) => error,
+                        UnitError::Assemble(error) => {
+                            CompilationError::FreestandingErrors(vec![error.message])
+                        }
+                    })
             })
             .collect::<Result<Vec<_>, _>>();
         self.current_source_path = saved_source_path;
@@ -682,7 +800,8 @@ impl CompilationPipeline {
         if visited.contains(name) {
             return Ok(());
         }
-        let module = hll_to_ir::imports::ParsedModule::parse(source)
+        let module = self
+            .parse_module(source)
             .map_err(|msg| CompilationError::FreestandingErrors(vec![msg]))?;
         // Header-only dependencies contribute an interface but no object.
         if !stack.is_empty() && !module.defines_code() {

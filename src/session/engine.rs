@@ -1,6 +1,7 @@
 use crate::build::{BuildArtifacts, BuildExecutor, BuildManifest, BuildSource};
 use crate::compilation_pipeline::{
-    CompilationPipeline, FsEntry, TargetMode, assembled_to_elf_file, build_fs_image,
+    CompilationPipeline, CompilerDatabase, FsEntry, TargetMode, assembled_to_elf_file,
+    build_fs_image,
 };
 use crate::runconfig::{BuildRef, RunConfig};
 use crate::userspace::{self, UserProgram};
@@ -17,6 +18,7 @@ use std::path::PathBuf;
 pub struct SessionEngine<'a> {
     fs: &'a dyn WorkspaceFs,
     artifact_root: Option<PathBuf>,
+    database: CompilerDatabase,
 }
 
 #[derive(Debug)]
@@ -81,7 +83,14 @@ impl<'a> SessionEngine<'a> {
         Self {
             fs,
             artifact_root: None,
+            database: CompilerDatabase::new(),
         }
+    }
+
+    /// Share compiled units with other builds instead of starting from an empty database.
+    pub fn with_database(mut self, database: &CompilerDatabase) -> Self {
+        self.database = database.clone();
+        self
     }
 
     /// Emit build artifacts (`.ir`/`.s`/`.elf`) under `root` when building.
@@ -104,7 +113,8 @@ impl<'a> SessionEngine<'a> {
             });
         let entry = pipeline.effective_entry_point().to_owned();
         let link_layout = pipeline.effective_link_layout();
-        let artifacts = BuildExecutor::build(&manifest).map_err(SessionEngineError::Build)?;
+        let artifacts = BuildExecutor::build_with(&manifest, &self.database)
+            .map_err(SessionEngineError::Build)?;
         Ok(BuildOutcome {
             config_name: config.name.clone(),
             manifest_name: plan.name,
@@ -144,7 +154,7 @@ impl<'a> SessionEngine<'a> {
         config: &RunConfig,
     ) -> Result<KernelBootOutcome, SessionEngineError> {
         let build = self.build_config(config)?;
-        let init = compile_user_program("shell")?;
+        let init = compile_user_program("shell", &self.database)?;
         let fs_entries = self.kernel_fs_entries(config)?;
         let fs_image = build_owned_fs_image(&fs_entries);
         Ok(KernelBootOutcome {
@@ -162,7 +172,7 @@ impl<'a> SessionEngine<'a> {
         let mut entries = Vec::new();
         let mut dirs = BTreeSet::new();
         for program in userspace::PROGRAMS {
-            add_catalog_install(program, &mut entries, &mut dirs)?;
+            add_catalog_install(program, &self.database, &mut entries, &mut dirs)?;
         }
         for mount in &config.fs.mounts {
             collect_mount_entries(self.fs, &mount.host, &mount.guest, &mut entries, &mut dirs)?;
@@ -371,19 +381,23 @@ fn hash_tree(fs: &dyn WorkspaceFs, path: &VPath, hasher: &mut impl Hasher) -> io
     Ok(())
 }
 
-fn compile_user_program(name: &str) -> Result<AssembledOutput, SessionEngineError> {
+fn compile_user_program(
+    name: &str,
+    database: &CompilerDatabase,
+) -> Result<AssembledOutput, SessionEngineError> {
     let program = userspace::program(name).ok_or_else(|| {
         SessionEngineError::Build(crate::build::BuildError::Manifest(format!(
             "bundled user program `{name}` not found"
         )))
     })?;
-    BuildExecutor::build(&BuildManifest::from_user_program(program))
+    BuildExecutor::build_with(&BuildManifest::from_user_program(program), database)
         .map(|artifacts| artifacts.linked)
         .map_err(SessionEngineError::Build)
 }
 
 fn add_catalog_install(
     program: &UserProgram,
+    database: &CompilerDatabase,
     entries: &mut Vec<OwnedFsEntry>,
     dirs: &mut BTreeSet<String>,
 ) -> Result<(), SessionEngineError> {
@@ -392,7 +406,7 @@ fn add_catalog_install(
     };
     add_parent_dirs(path, dirs);
     let data = if program.is_compiled() {
-        assembled_to_elf_file(&compile_user_program(program.name)?)
+        assembled_to_elf_file(&compile_user_program(program.name, database)?)
     } else {
         program.source.as_bytes().to_vec()
     };
@@ -525,6 +539,7 @@ fn read_text(fs: &dyn WorkspaceFs, path: &VPath) -> Result<String, SessionEngine
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compilation_pipeline::PipelineMetrics;
     use crate::runconfig::{RunConfig, RunConfigStore};
     use crate::session::{LiveMachine, MachineState};
     use crate::workspace::{MemoryFs, VPath, sample_workspace};
@@ -796,9 +811,13 @@ mod tests {
             .find(|config| config.kind == crate::runconfig::RunKind::KernelBoot)
             .expect("kernel config");
 
-        let boot = SessionEngine::new(&fs)
-            .boot_kernel_config(config)
-            .expect("boot kernel config");
+        let engine = SessionEngine::new(&fs);
+        let (boot, cold) = PipelineMetrics::measure(|| engine.boot_kernel_config(config));
+        let boot = boot.expect("boot kernel config");
+        assert_eq!(cold.stdlib_builds, 2, "one kernel and one hosted stdlib");
+        let (again, warm) = PipelineMetrics::measure(|| engine.boot_kernel_config(config));
+        assert_eq!((warm.lowerings, warm.stdlib_builds), (0, 0));
+        assert!(again.expect("warm kernel config").fs_image == boot.fs_image);
         let mut live = LiveMachine::new_kernel(
             &boot.build.artifacts,
             Some(&boot.init),

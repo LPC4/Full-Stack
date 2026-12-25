@@ -395,7 +395,7 @@ impl AssembledOutput {
         sym_entries.extend_from_slice(&[0u8; ELF64_SYM_SIZE]);
 
         let mut sorted_syms: Vec<(&String, &u64)> = self.symbol_table.iter().collect();
-        sorted_syms.sort_by_key(|&(_, &addr)| addr);
+        sorted_syms.sort_by_key(|&(name, &addr)| (addr, name));
 
         for &(name, &addr) in &sorted_syms {
             let name_off = strtab.len() as u32;
@@ -1081,7 +1081,7 @@ impl std::fmt::Display for AssembledOutput {
         }
         writeln!(f, "Symbols ({}):", self.symbol_table.len())?;
         let mut sorted: Vec<_> = self.symbol_table.iter().collect();
-        sorted.sort_by_key(|&(_, addr)| addr);
+        sorted.sort_by_key(|&(name, addr)| (addr, name));
         for (name, addr) in sorted {
             let marker = if self.global_symbols.contains(name) {
                 " [global]"
@@ -1097,6 +1097,21 @@ impl std::fmt::Display for AssembledOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn symbols_sharing_an_address_have_a_stable_elf_order() {
+        let image = |names: &[String]| {
+            let mut out = AssembledOutput::new();
+            for name in names {
+                out.symbol_table.insert(name.clone(), 0);
+            }
+            out.to_elf(0)
+        };
+        let mut names: Vec<String> = (0..16).map(|index| format!("label_{index}")).collect();
+        let forward = image(&names);
+        names.reverse();
+        assert_eq!(forward, image(&names));
+    }
 
     #[test]
     fn addr_for_source_at_or_after_slides_to_next_code_line() {

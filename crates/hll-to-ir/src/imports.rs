@@ -13,7 +13,7 @@ use crate::parser::Parser;
 
 /// A resolved module-import binding. `mangled` is the link-symbol subset of `exports` that
 /// resolves to `prefix__name`; the rest (const/type/...) fold and resolve to the flat name.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModuleAlias {
     pub prefix: String,
     pub exports: HashSet<String>,
@@ -57,16 +57,22 @@ fn parse_module(source: &str) -> Result<Program, String> {
         .map_err(|e| e.to_string())
 }
 
-/// A single parsed source unit for import queries within one resolution.
-pub struct ParsedModule(Program);
+/// A parsed source unit for import queries. Immutable, so one parse can serve many builds.
+pub struct ParsedModule {
+    program: Program,
+    interface_imports: std::cell::OnceCell<Result<Vec<(String, String)>, String>>,
+}
 
 impl ParsedModule {
     pub fn parse(source: &str) -> Result<Self, String> {
-        parse_module(source).map(Self)
+        Ok(Self {
+            program: parse_module(source)?,
+            interface_imports: std::cell::OnceCell::new(),
+        })
     }
 
     pub fn defines_code(&self) -> bool {
-        self.0.declarations.iter().any(|d| {
+        self.program.declarations.iter().any(|d| {
             matches!(
                 &d.decl,
                 DeclNode::Function {
@@ -82,7 +88,7 @@ impl ParsedModule {
     }
 
     pub fn module_imports(&self) -> Vec<(String, String)> {
-        self.0
+        self.program
             .declarations
             .iter()
             .filter_map(|d| match &d.decl {
@@ -93,7 +99,7 @@ impl ParsedModule {
     }
 
     pub fn exports(&self) -> HashSet<String> {
-        self.0
+        self.program
             .declarations
             .iter()
             .filter(|d| d.exported)
@@ -102,7 +108,7 @@ impl ParsedModule {
     }
 
     pub fn exported_link_symbols(&self) -> HashSet<String> {
-        self.0
+        self.program
             .declarations
             .iter()
             .filter(|d| d.exported)
@@ -124,7 +130,7 @@ impl ParsedModule {
     }
 
     pub fn exported_interfaces(&self) -> HashSet<String> {
-        self.0
+        self.program
             .declarations
             .iter()
             .filter(|decl| decl.exported)
@@ -142,7 +148,7 @@ impl ParsedModule {
     }
 
     pub fn declaration_names(&self) -> HashSet<String> {
-        self.0
+        self.program
             .declarations
             .iter()
             .filter_map(|d| decl_name(&d.decl).map(str::to_owned))
@@ -150,8 +156,15 @@ impl ParsedModule {
     }
 
     pub fn interface_imports(&self) -> Result<Vec<(String, String)>, String> {
-        let interfaces = validated_interfaces(&self.0)?;
-        let interface = render_interface(&self.0, "", &interfaces, crate::TargetMode::Hosted)?;
+        self.interface_imports
+            .get_or_init(|| self.find_interface_imports())
+            .clone()
+    }
+
+    fn find_interface_imports(&self) -> Result<Vec<(String, String)>, String> {
+        let interfaces = validated_interfaces(&self.program)?;
+        let interface =
+            render_interface(&self.program, "", &interfaces, crate::TargetMode::Hosted)?;
         Ok(self
             .module_imports()
             .into_iter()
@@ -159,15 +172,16 @@ impl ParsedModule {
             .collect())
     }
 
-    pub fn into_interface(
-        mut self,
+    pub fn interface(
+        &self,
         prefix: &str,
         aliases: &HashMap<String, ModuleAlias>,
         target: crate::TargetMode,
     ) -> Result<String, String> {
-        let interfaces = validated_interfaces(&self.0)?;
-        rewrite_qualified_access(&mut self.0, aliases)?;
-        render_interface(&self.0, prefix, &interfaces, target)
+        let interfaces = validated_interfaces(&self.program)?;
+        let mut program = self.program.clone();
+        rewrite_qualified_access(&mut program, aliases)?;
+        render_interface(&program, prefix, &interfaces, target)
     }
 }
 
@@ -1312,7 +1326,7 @@ pub fn extract_interface_prefixed_with_aliases(
     aliases: &HashMap<String, ModuleAlias>,
     target: crate::TargetMode,
 ) -> Result<String, String> {
-    ParsedModule::parse(source)?.into_interface(prefix, aliases, target)
+    ParsedModule::parse(source)?.interface(prefix, aliases, target)
 }
 
 fn validated_interfaces(program: &Program) -> Result<HashSet<String>, String> {

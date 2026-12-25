@@ -46,23 +46,28 @@ pub struct CompilationResult {
 
 // --- Stage-typed pipeline output ---
 
+#[derive(Clone)]
 pub struct LexOutput {
     pub display: String,
 }
 
+#[derive(Clone)]
 pub struct ParseOutput {
     pub display: String,
 }
 
+#[derive(Clone)]
 pub struct IrOutput {
     pub display: String,
 }
 
+#[derive(Clone)]
 pub struct AsmOutput {
     pub tokens: Vec<RvInstruction>,
     pub display: String,
 }
 
+#[derive(Clone)]
 pub struct BinaryOutput {
     pub assembled: AssembledOutput,
 }
@@ -86,7 +91,7 @@ impl std::fmt::Display for PipelineFailure {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PipelineResult {
     pub diagnostics: Vec<Diagnostic>,
     pub lex: Option<LexOutput>,
@@ -106,6 +111,16 @@ impl PipelineResult {
 
     pub fn has_failure(&self) -> bool {
         self.failure.is_some()
+    }
+
+    // Approximate heap size of the display stages, for cache accounting.
+    pub(super) fn display_bytes(&self) -> usize {
+        self.lex.as_ref().map_or(0, |stage| stage.display.len())
+            + self.parse.as_ref().map_or(0, |stage| stage.display.len())
+            + self.ir.as_ref().map_or(0, |stage| stage.display.len())
+            + self.asm.as_ref().map_or(0, |stage| {
+                stage.display.len() + std::mem::size_of_val(stage.tokens.as_slice())
+            })
     }
 
     pub fn format_diagnostics(&self) -> String {

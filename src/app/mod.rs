@@ -38,7 +38,7 @@ use crate::ui::{Layer, spine, theme};
 use asm_to_binary::AssembledOutput;
 use eframe::egui;
 use full_stack::build::{BuildError, BuildExecutor, BuildManifest, BuildSource};
-use full_stack::compilation_pipeline::{CompilationPipeline, PipelineResult, TargetMode};
+use full_stack::compilation_pipeline::{CompilerDatabase, PipelineResult};
 use full_stack::runconfig::{BuildRef, RunConfig, RunKind};
 use full_stack::session::{
     LiveMachine, MachineState, SessionEngine, SessionEngineError, VmExecutionResult,
@@ -132,8 +132,8 @@ pub struct FullStackApp {
     pub(super) layer: Layer,
     layout: ShellLayout,
     pub(super) stage_cache: Option<StageCache>,
-    // Per-mode cache so the live preview links the stdlib matching the active target.
-    stdlib_objects: Vec<(TargetMode, Vec<(String, AssembledOutput)>)>,
+    // Units and stdlib shared by the live preview, Build and Run.
+    database: CompilerDatabase,
     pub(super) status_message: Option<String>,
     build_glow_start: Option<f64>,
     build_lit_until: Option<Layer>,
@@ -239,7 +239,7 @@ impl FullStackApp {
             layer: Layer::Hll,
             layout: ShellLayout::default(),
             stage_cache: None,
-            stdlib_objects: Vec::new(),
+            database: CompilerDatabase::new(),
             status_message: None,
             build_glow_start: None,
             build_lit_until: None,

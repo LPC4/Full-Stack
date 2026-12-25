@@ -717,7 +717,8 @@ same 4 KiB page, which QEMU rejects. QEMU user mode accepts `RWX` and zero-fills
 `[p_filesz, p_memsz)` tail, which is the BSS. All generated code is PC-relative, so the
 single-segment image matches what the assembler compiled against. The entry point is resolved from
 the symbol table: `to_elf` tries `_start` then `main`, `to_elf_with_entry` tries the caller's
-symbol first, and the load base is used when no candidate resolves.
+symbol first, and the load base is used when no candidate resolves. Symbols are ordered by
+address, then name, so identical inputs give identical files.
 
 **`ET_REL` object (`to_object`).** Section contents plus symbol table and relocation records
 (section 9.3), consumed by the object linker.

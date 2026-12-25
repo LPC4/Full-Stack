@@ -1,5 +1,6 @@
 use super::*;
 use egui_kittest::{Harness, kittest::Queryable as _};
+use full_stack::compilation_pipeline::{CompilationPipeline, TargetMode};
 use full_stack::workspace::MemoryFs;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -53,7 +54,7 @@ fn demo_workspace_uses_the_application_storage_directory() {
 
 #[test]
 fn preview_matches_run_with_live_source_and_extra_object() {
-    let mut app = test_app(IdeWorkspace::new(Box::new(MemoryFs::new())).expect("workspace"));
+    let app = test_app(IdeWorkspace::new(Box::new(MemoryFs::new())).expect("workspace"));
     let path = "live.hll";
     let source = "main: () -> i32 { return 42 }";
     let mut manifest = BuildManifest::hosted("live", "invalid saved source");
@@ -79,8 +80,9 @@ fn preview_matches_run_with_live_source_and_extra_object() {
 #[test]
 fn preview_captures_mangled_root_once_and_preserves_errors() {
     use full_stack::compilation_pipeline::PipelineMetrics;
-    let mut app = test_app(IdeWorkspace::new(Box::new(MemoryFs::new())).expect("workspace"));
-    app.stdlib_objects_for(TargetMode::Hosted)
+    let app = test_app(IdeWorkspace::new(Box::new(MemoryFs::new())).expect("workspace"));
+    app.database
+        .stdlib_objects(TargetMode::Hosted)
         .expect("warm stdlib");
     let mut manifest = BuildManifest::hosted("root", "");
     manifest.module_resolver = Some(std::rc::Rc::new(|name| {
@@ -142,7 +144,7 @@ main: () -> i32 { return private_value() }"#;
 // against the kernel stdlib (`_kernel_start`/`kmain`) with no phantom undefined `main`.
 #[test]
 fn preview_links_hosted_and_kernel_without_phantom_main() {
-    let mut app = test_app(IdeWorkspace::new(Box::new(MemoryFs::new())).expect("workspace"));
+    let app = test_app(IdeWorkspace::new(Box::new(MemoryFs::new())).expect("workspace"));
 
     let hosted = BuildManifest::hosted("prev_hosted", "main: () -> i32 { return 0 }");
     let hosted_bin = app

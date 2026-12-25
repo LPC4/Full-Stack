@@ -93,7 +93,7 @@ impl FullStackApp {
         }
         self.terminal
             .push(ConsoleStream::Info, "Building run target.");
-        let engine = SessionEngine::new(self.workspace.fs());
+        let engine = SessionEngine::new(self.workspace.fs()).with_database(&self.database);
         match config.kind {
             // Hosted and freestanding share the launch path; the session
             // constructor picks the bare-metal VM from the config kind.

@@ -1,7 +1,6 @@
 use super::{
-    AssembledOutput, BuildError, BuildExecutor, BuildManifest, BuildSource, CompilationPipeline,
-    ConsoleStream, FullStackApp, Layer, PipelineResult, SessionEngine, SessionEngineError,
-    StageCache, TargetMode, VPath, diagnostics, egui,
+    BuildError, BuildExecutor, BuildManifest, BuildSource, ConsoleStream, FullStackApp, Layer,
+    PipelineResult, SessionEngine, SessionEngineError, StageCache, VPath, diagnostics, egui,
 };
 
 impl FullStackApp {
@@ -50,7 +49,10 @@ impl FullStackApp {
 
         let mut failed = preview_failed;
         if let Some(config) = config {
-            match SessionEngine::new(self.workspace.fs()).build_config(&config) {
+            match SessionEngine::new(self.workspace.fs())
+                .with_database(&self.database)
+                .build_config(&config)
+            {
                 Ok(outcome) => {
                     failed = false;
                     self.status_message = Some("built".to_owned());
@@ -316,10 +318,10 @@ impl FullStackApp {
         });
     }
 
-    // Reuses the cached per-mode stdlib and the live root buffer so the preview
+    // Reuses the shared compiler database and the live root buffer so the preview
     // link matches reality.
     pub(super) fn build_preview(
-        &mut self,
+        &self,
         manifest: &BuildManifest,
         path: &str,
         source: &str,
@@ -330,7 +332,7 @@ impl FullStackApp {
         };
         manifest.root = BuildSource::inline_with_path(name, source, path);
         manifest.write_artifacts = false;
-        BuildExecutor::preview(&manifest, |mode| self.stdlib_objects_for(mode))
+        BuildExecutor::preview(&manifest, &self.database)
     }
 
     pub(super) fn build_selected_config(&mut self, now: f64) {
@@ -358,21 +360,6 @@ impl FullStackApp {
             return Vec::new();
         }
         diagnostics::marks_for_source(&cache.result.diagnostics, &cache.source)
-    }
-
-    pub(super) fn stdlib_objects_for(
-        &mut self,
-        mode: TargetMode,
-    ) -> Result<Vec<(String, AssembledOutput)>, full_stack::compilation_pipeline::CompilationError>
-    {
-        if let Some((_, objects)) = self.stdlib_objects.iter().find(|(m, _)| *m == mode) {
-            return Ok(objects.clone());
-        }
-        let objects = CompilationPipeline::compile_stdlib_objects(mode).inspect_err(|err| {
-            self.status_message = Some(format!("stdlib build failed: {err}"));
-        })?;
-        self.stdlib_objects.push((mode, objects.clone()));
-        Ok(objects)
     }
 }
 
