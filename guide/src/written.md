@@ -308,15 +308,15 @@ have to inspect the registers. This can be done through the IDE:
 7. When the loop falls through to `done` (one of those extra lines), `t0` reads `37`. The debugger shows registers in hexadecimal, and
    0x37 is 55 in decimal.
 
-In the debug tab, choose `Lesson`. It puts `Source` above `Memory`, with registers and
-breakpoints on the right. Drag a tab to the edge of a pane to split it or to the center
+The debug tab opens with `Source` above the `Terminal`, and `Registers` above `Memory` on the
+right. Drag a tab to the edge of a pane to split it or to the center
 to group them. Double-click a tab to maximize it and click `Restore` to return.
 Right-click a tab to close it.
 Use `Views` to reopen a pane. The `Layout` menu lets you move panes without dragging
-or reset just the current layout. On a narrow screen, switch panes with `Views`.
+(`Arrange panes`) or reset just the current layout. On a narrow screen, switch panes with `Views`.
 
-The `CPU` and `Kernel` layouts have their own arrangements. You can try them without
-losing your place in the lesson. Switch back to `Lesson` for the steps below.
+The `Layout` menu also has `CPU` and `Kernel` layouts with their own arrangements. You can try
+them without losing your place in the lesson. Switch back to `Default` for the steps below.
 
 The highlight in the read-only source follows the pc. Switch from `Source` to `Disassembly`
 to see the instructions as they actually sit in memory, one per row, with the address on the left, then the raw 32-bit encoding of
