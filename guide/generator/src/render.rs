@@ -12,6 +12,8 @@ pub struct Context<'a> {
     pub chapter_map: Option<&'a str>,
     pub path_to_guide_root: &'a str,
     pub path_to_site_root: &'a str,
+    /// The page being rendered, relative to the Guide root.
+    pub page: &'a str,
     pub figures: &'a Path,
     pub repository: &'a Catalog,
     pub repository_url: Option<&'a str>,
@@ -24,10 +26,19 @@ pub struct Entry {
     pub id: String,
 }
 
+/// A link from a page to a file the IDE can open.
+#[derive(Debug, PartialEq, Eq)]
+pub struct IdeLink {
+    pub file: String,
+    /// The page and nearest heading, relative to the Guide root.
+    pub lesson: String,
+}
+
 #[derive(Debug, Default)]
 pub struct Rendered {
     pub html: String,
     pub outline: Vec<Entry>,
+    pub ide_links: Vec<IdeLink>,
 }
 
 fn options() -> Options {
@@ -49,7 +60,11 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
-fn repository_link(dest: &str, ctx: &Context<'_>) -> Result<Option<String>, String> {
+fn repository_link(
+    dest: &str,
+    heading: Option<&str>,
+    ctx: &Context<'_>,
+) -> Result<Option<(String, Option<IdeLink>)>, String> {
     let Some(reference) = dest.strip_prefix("repo:") else {
         return Ok(None);
     };
@@ -103,9 +118,17 @@ fn repository_link(dest: &str, ctx: &Context<'_>) -> Result<Option<String>, Stri
             href.push_str(&format!("#L{line}"));
         }
     }
-    Ok(Some(format!(
-        "<a class=\"source-link\" href=\"{href}\" target=\"_blank\" rel=\"noopener\">"
-    )))
+    // The IDE offers the way back to this heading.
+    let ide_link = ide_source.then(|| IdeLink {
+        file: path.to_owned(),
+        lesson: heading.map_or_else(|| ctx.page.to_owned(), |id| format!("{}#{id}", ctx.page)),
+    });
+    if let Some(link) = &ide_link {
+        href.push_str(&format!("&amp;from={}", percent_encode(&link.lesson)));
+    }
+    let open =
+        format!("<a class=\"source-link\" href=\"{href}\" target=\"_blank\" rel=\"noopener\">");
+    Ok(Some((open, ide_link)))
 }
 
 // PDF units to CSS pixels. Scroll drawings at this scale to keep labels readable.
@@ -251,7 +274,8 @@ fn heading_html(
 )]
 pub fn render(markdown: &str, ctx: &Context<'_>) -> Result<Rendered, String> {
     let mut out = Vec::new();
-    let mut outline = Vec::new();
+    let mut outline: Vec<Entry> = Vec::new();
+    let mut ide_links = Vec::new();
     let mut used_ids = HashSet::new();
 
     let mut fence: Option<(String, String)> = None;
@@ -342,7 +366,9 @@ pub fn render(markdown: &str, ctx: &Context<'_>) -> Result<Rendered, String> {
                 title,
                 id,
             }) => {
-                if let Some(open) = repository_link(&dest_url, ctx)? {
+                let heading = outline.last().map(|entry| entry.id.as_str());
+                if let Some((open, ide_link)) = repository_link(&dest_url, heading, ctx)? {
+                    ide_links.extend(ide_link);
                     repository_link_open = true;
                     out.push(Event::Html(open.into()));
                 } else {
@@ -367,6 +393,7 @@ pub fn render(markdown: &str, ctx: &Context<'_>) -> Result<Rendered, String> {
     Ok(Rendered {
         html: html_out,
         outline,
+        ide_links,
     })
 }
 
@@ -391,6 +418,7 @@ mod tests {
             chapter_map: None,
             path_to_guide_root: "../../",
             path_to_site_root: "../../../",
+            page: "cpu/registers/",
             figures: Path::new("does-not-exist"),
             repository: &CATALOG,
             repository_url: Some("https://github.com/LPC4/Full-Stack"),
@@ -449,6 +477,21 @@ mod tests {
         let out = render("```asm,runnable\nli t0, 5\n```\n", &ctx()).expect("render");
         assert!(out.html.contains("class=\"sandbox\""));
         assert!(out.html.contains("sandbox-run"));
+    }
+
+    #[test]
+    fn ide_links_carry_the_nearest_heading_back_to_the_lesson() {
+        let source = "[a](repo:programs/lessons/01_sum/sum.s)\n\n\
+                      ## Run & step\n\n[b](repo:programs/lessons/01_sum/sum.s#L2)\n\n\
+                      [c](repo:crates/virtual-machine/src/bus.rs)\n";
+        let out = render(source, &ctx()).expect("render");
+        let lessons: Vec<&str> = out.ide_links.iter().map(|l| l.lesson.as_str()).collect();
+        assert_eq!(lessons, ["cpu/registers/", "cpu/registers/#run-step"]);
+        assert!(out.html.contains("&amp;from=cpu%2Fregisters%2F\""));
+        assert!(
+            out.html
+                .contains("&amp;line=2&amp;from=cpu%2Fregisters%2F%23run-step\"")
+        );
     }
 
     #[test]

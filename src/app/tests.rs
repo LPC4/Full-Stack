@@ -749,6 +749,269 @@ fn back_to_pc_reveals_the_source_from_the_kernel_layout() {
     harness.get_by_label("02_array_sum/array_sum.s:14");
 }
 
+fn lesson_debugger(path: &str) -> Harness<'static, FullStackApp> {
+    let path = VPath::parse(path).expect("path");
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 768.0))
+        .build_eframe(move |cc| {
+            theme::apply(&cc.egui_ctx);
+            let mut app = test_app(IdeWorkspace::lessons().expect("lessons"));
+            app.select_config(app.config_index_for_path(&path).expect("target"));
+            app.debug_selected_config(1.0);
+            app
+        });
+    harness.run_steps(3);
+    harness
+}
+
+#[test]
+fn back_and_forward_revisit_inspected_places() {
+    let mut harness = lesson_debugger("02_array_sum/array_sum.s");
+    let live = harness.state().live.as_ref().expect("session");
+    let (pc, sp) = (live.registers().pc, live.registers().x[2]);
+    let target = live.resolve_breakpoint("loop").expect("loop");
+    harness.state_mut().inspect_instruction(target);
+    harness.run_steps(3);
+    harness.get_by_label("Register sp").click();
+    harness.run_steps(3);
+    let address = |harness: &Harness<'_, FullStackApp>| {
+        u64::from_str_radix(&harness.state().memory_view.addr_text, 16).expect("hex")
+    };
+    assert_eq!(address(&harness), sp);
+
+    harness.get_by_label("Previous location ([)").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().inspected_instruction(), Some(target));
+    harness.key_press(egui::Key::OpenBracket);
+    harness.run_steps(3);
+    assert_eq!(harness.state().inspected_instruction(), None);
+    for _ in 0..2 {
+        harness.key_press(egui::Key::CloseBracket);
+        harness.run_steps(3);
+    }
+    assert_eq!(address(&harness), sp);
+    let live = harness.state().live.as_ref().expect("session");
+    assert_eq!(live.registers().pc, pc, "browsing must not run the machine");
+}
+
+#[test]
+fn a_store_is_previewed_and_then_reported_with_both_values() {
+    let mut harness = lesson_debugger("03_reverse_array/reverse_array.s");
+    let mut access = None;
+    for _ in 0..32 {
+        let live = harness.state_mut().live.as_mut().expect("session");
+        access = live.next_access().filter(|access| access.is_store);
+        if access.is_some() {
+            break;
+        }
+        live.step_in();
+    }
+    let address = access.expect("store").address;
+    harness.run_steps(2);
+    harness.get_by_label(&format!("writes 8 bytes at {address:#x}"));
+    harness
+        .state_mut()
+        .live
+        .as_mut()
+        .expect("session")
+        .step_in();
+    harness.run_steps(2);
+    harness
+        .get_by_label(&format!("[{address:#x}]  0xa \u{2192} 0x28"))
+        .click();
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state().memory_view.addr_text,
+        format!("{address:x}")
+    );
+}
+
+#[test]
+fn stack_slots_open_in_memory() {
+    let mut harness = lesson_debugger("05_stack_frames/factorial_stack.s");
+    let live = harness.state_mut().live.as_mut().expect("session");
+    live.step_instructions(8);
+    let slot = live.registers().x[2] & !7;
+    harness.get_by_label("Stack").click();
+    harness.run_steps(3);
+    harness
+        .get_by_label(&format!("stack slot {slot:#x}"))
+        .click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().memory_view.addr_text, format!("{slot:x}"));
+}
+
+#[test]
+fn an_empty_kernel_layout_offers_the_way_back() {
+    let mut harness = lesson_debugger("02_array_sum/array_sum.s");
+    harness.get_by_label("Kernel").click();
+    harness.run_steps(3);
+    harness
+        .get_all_by_label("Use the Lesson layout")
+        .next()
+        .expect("offer")
+        .click();
+    harness.run_steps(3);
+    harness.get_by_label("02_array_sum/array_sum.s:14");
+}
+
+#[test]
+fn a_target_is_found_by_typing_and_picked_with_enter() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 768.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            test_app(IdeWorkspace::lessons().expect("lessons"))
+        });
+    harness.run_steps(2);
+    let combo = harness
+        .state()
+        .selected_config()
+        .expect("config")
+        .name
+        .clone();
+    harness.get_by_value(&combo).click();
+    harness.run_steps(3);
+    harness.event(egui::Event::Text("array sum".to_owned()));
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    let config = harness.state().selected_config().expect("config");
+    assert!(
+        matches!(&config.build, BuildRef::Manifest(path) if path.as_str().contains("array_sum")),
+        "{}",
+        config.name
+    );
+    assert_eq!(harness.state().target_filter, None, "the list closed");
+}
+
+#[test]
+fn the_target_list_regrows_after_a_narrow_search() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 768.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            test_app(IdeWorkspace::lessons().expect("lessons"))
+        });
+    harness.run_steps(2);
+    let combo = harness
+        .state()
+        .selected_config()
+        .expect("config")
+        .name
+        .clone();
+    harness.get_by_value(&combo).click();
+    harness.run_steps(4);
+    let footer = |harness: &Harness<'_, FullStackApp>| {
+        harness.get_by_label("Edit configurations").rect().top()
+    };
+    let full = footer(&harness);
+    harness.event(egui::Event::Text("array sum".to_owned()));
+    harness.run_steps(4);
+    assert!(footer(&harness) < full);
+    harness.state_mut().target_filter = Some(String::new());
+    harness.run_steps(4);
+    assert_eq!(footer(&harness), full);
+}
+
+#[test]
+fn the_target_list_fits_a_narrow_window() {
+    let width = 480.0;
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(width, 600.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            test_app(IdeWorkspace::lessons().expect("lessons"))
+        });
+    harness.run_steps(2);
+    let combo = harness
+        .state()
+        .selected_config()
+        .expect("config")
+        .name
+        .clone();
+    harness.get_by_value(&combo).click();
+    harness.run_steps(4);
+    let row = harness
+        .get_by_label("03.1 (template): reverse an array")
+        .rect();
+    assert!(row.left() >= 0.0 && row.right() <= width, "{row:?}");
+}
+
+#[test]
+fn settings_sections_scroll_into_view() {
+    for width in [820.0, 1366.0] {
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(width, 700.0))
+            .build_eframe(|cc| {
+                theme::apply(&cc.egui_ctx);
+                let mut app = test_app(IdeWorkspace::lessons().expect("lessons"));
+                app.settings_open = true;
+                app
+            });
+        harness.run_steps(2);
+        harness.get_by_label("Machine settings").click();
+        harness.run_steps(4);
+        let row = harness.get_by_label("Default steps per frame").rect();
+        assert!((80.0..260.0).contains(&row.top()), "{width}: {row:?}");
+    }
+}
+
+#[test]
+fn focus_shows_for_the_keyboard_and_hides_for_the_mouse() {
+    let mut harness = lesson_debugger("02_array_sum/array_sum.s");
+    assert!(!harness.state().keyboard_focus);
+    harness.key_press(egui::Key::Tab);
+    harness.run_steps(2);
+    assert!(harness.state().keyboard_focus);
+    harness.get_by_label("Kernel").click();
+    harness.run_steps(2);
+    assert!(!harness.state().keyboard_focus);
+}
+
+#[test]
+fn closing_settings_returns_the_keyboard() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 768.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            let mut app = test_app(IdeWorkspace::lessons().expect("lessons"));
+            app.tool = Tool::Search;
+            app.search.request_focus();
+            app
+        });
+    harness.run_steps(3);
+    let focused = harness.ctx.memory(|memory| memory.focused());
+    assert!(focused.is_some());
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
+    harness.run_steps(3);
+    assert!(harness.state().settings_open);
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(!harness.state().settings_open);
+    assert_eq!(harness.ctx.memory(|memory| memory.focused()), focused);
+}
+
+#[test]
+fn lesson_files_lead_back_to_the_guide() {
+    let mut app = test_app(IdeWorkspace::lessons().expect("lessons"));
+    let open = |app: &mut FullStackApp, path: &str| {
+        app.open_path(VPath::parse(path).expect("path"));
+        app.lesson_to_return_to()
+            .map(|lesson| lesson.as_str().to_owned())
+    };
+    assert_eq!(
+        open(&mut app, "02_array_sum/array_sum.s").as_deref(),
+        Some("?file=programs%2Flessons%2F02_array_sum%2Farray_sum.s")
+    );
+    assert_eq!(open(&mut app, "02_array_sum/array_sum.build"), None);
+    app.lesson = crate::web_reference::LessonPath::parse("cpu/memory/#step");
+    assert_eq!(
+        open(&mut app, "02_array_sum/array_sum.build").as_deref(),
+        Some("cpu/memory/#step")
+    );
+}
+
 #[test]
 fn session_actions_stay_aligned_at_the_window_edge() {
     for width in [760.0, 1366.0] {

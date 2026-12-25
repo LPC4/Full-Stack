@@ -25,6 +25,7 @@ use crate::cpu::pipeline::memory::MemResult;
 use crate::cpu::pipeline::registers::{EXMEMReg, IDEXReg, IFIDReg, MEMWBReg};
 use crate::cpu::predictor::BranchPredictor;
 use crate::cpu::registers::PrivilegeMode;
+use crate::cpu::retirement::StoreTrace;
 use crate::cpu::traps;
 use crate::error::VmError;
 
@@ -83,6 +84,9 @@ pub struct Pipeline {
     /// Set in ID stage when MRET/SRET is decoded, cleared after WB flushes.
     mret_in_flight: bool,
 
+    trace_stores: bool,
+    retired_store: Option<StoreTrace>,
+
     predictor: BranchPredictor,
     /// Sv39 translation cache. Flushed on `sfence.vma` and on `satp` change.
     tlb: crate::cpu::mmu::Tlb,
@@ -103,6 +107,8 @@ impl Pipeline {
             pending_mem_wb: None,
             memory_wait_cycles: 0,
             mret_in_flight: false,
+            trace_stores: false,
+            retired_store: None,
             predictor: BranchPredictor::new(),
             tlb: crate::cpu::mmu::Tlb::new(),
             stats: PipelineStats::default(),
@@ -177,6 +183,22 @@ impl Pipeline {
     /// Current privilege mode, for debug inspection.
     pub fn peek_priv_mode(&self) -> crate::cpu::registers::PrivilegeMode {
         self.architectural.privilege_mode()
+    }
+
+    pub fn set_store_tracing(&mut self, on: bool) {
+        self.trace_stores = on;
+        self.retired_store = None;
+    }
+
+    /// The store made by the most recently retired instruction, if it was one.
+    pub fn retired_store(&self) -> Option<StoreTrace> {
+        self.retired_store
+    }
+
+    /// A store that has reached memory but whose instruction has not retired.
+    pub fn unretired_store(&self) -> Option<StoreTrace> {
+        let entry = self.mem_wb.as_ref().or(self.pending_mem_wb.as_ref())?;
+        entry.store
     }
 
     pub fn predictor_stats(&self) -> &crate::cpu::predictor::PredictorStats {
@@ -554,7 +576,19 @@ impl Pipeline {
             pmpaddr0: csrs.pmpaddr0,
         };
 
-        let mem_result = match memory::memory_stage_with_pmp(
+        // Read before the stage runs: the store is about to replace these bytes.
+        let previous = self
+            .trace_stores
+            .then(|| memory::store_target(&ex_mem.exec_result))
+            .flatten()
+            .and_then(|(address, size)| {
+                let access = mmu::AccessKind::Store;
+                let pa =
+                    mmu::translate_with_pmp(address, bus, translate, access, &mut self.tlb).ok()?;
+                bus.debug_value(pa, size)
+            });
+
+        let (mem_result, write) = match memory::memory_stage_with_trace(
             ex_mem.exec_result.clone(),
             bus,
             self.architectural.reservation_mut(),
@@ -568,6 +602,16 @@ impl Pipeline {
             }
         };
 
+        let store = write
+            .filter(|_| self.trace_stores)
+            .zip(memory::store_target(&ex_mem.exec_result))
+            .map(|(write, (virtual_address, _))| StoreTrace {
+                pc: ex_mem.pc,
+                virtual_address,
+                write,
+                previous,
+            });
+
         let (fwd_rd, is_fp_dest, fwd_val) = mem_forwarding_info(&mem_result, ex_mem);
 
         Ok(Some(MEMWBReg {
@@ -577,6 +621,7 @@ impl Pipeline {
             is_fp_dest,
             fwd_val,
             mem_result,
+            store,
         }))
     }
 
@@ -628,6 +673,7 @@ impl Pipeline {
         self.architectural.set_pc(next_pc);
         self.architectural.csrs_mut().increment_instret();
         self.stats.insns_retired += 1;
+        self.retired_store = mem_wb.store;
         Ok(TickOutcome::Continue)
     }
 

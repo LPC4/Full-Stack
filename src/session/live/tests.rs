@@ -671,3 +671,121 @@ fn uart_output_lands_in_the_log_and_stop_keeps_state() {
         "stopped machines stay put"
     );
 }
+
+const STORES: &str = "\
+.data
+slots:
+    .dword 7
+    .dword 0
+.text
+.globl _start
+_start:
+    la t0, slots
+    li t1, 5
+    sd t1, 0(t0)
+    sw t1, 8(t0)
+    ld t2, 0(t0)
+done:
+    j done
+";
+
+fn paused_stores() -> LiveMachine {
+    let mut live =
+        LiveMachine::new_freestanding(&build_asm_artifacts(STORES)).expect("boot stores");
+    live.trace_stores();
+    live.pause();
+    live
+}
+
+fn step_until(live: &mut LiveMachine, mut done: impl FnMut(&LiveMachine) -> bool) {
+    for _ in 0..32 {
+        if done(live) {
+            return;
+        }
+        live.step_in();
+    }
+    panic!("the program never reached the expected instruction");
+}
+
+#[test]
+fn a_store_is_reported_once_it_retires_and_stays_hidden_until_then() {
+    let mut live = paused_stores();
+    let slot = LiveMachine::runtime_address(live.symbols().symbol_address("slots").expect("slots"));
+    let word = |live: &LiveMachine| {
+        u64::from_le_bytes(live.read_virtual(slot, 8).try_into().expect("eight bytes"))
+    };
+    let pa = live.translate(slot).expect("mapped");
+
+    step_until(&mut live, |live| live.next_access().is_some());
+    let next = live.next_access().expect("store");
+    assert_eq!((next.is_store, next.address, next.size), (true, slot, 8));
+    assert_eq!(word(&live), 7, "the pending store must not show early");
+    assert_eq!(live.peek_physical_byte(pa), Some(7));
+
+    live.step_in();
+    let effect = live.step_effect().expect("effect");
+    let store = effect.store.expect("store");
+    assert_eq!(effect.retired, 1);
+    assert_eq!((store.virtual_address, store.write.size), (slot, 8));
+    assert_eq!((store.previous, store.write.value), (Some(7), 5));
+    assert_eq!(word(&live), 5);
+
+    live.step_in();
+    let store = live.step_effect().and_then(|e| e.store).expect("word");
+    assert_eq!((store.virtual_address, store.write.size), (slot + 8, 4));
+
+    assert!(!live.next_access().expect("load").is_store);
+    live.step_in();
+    assert_eq!(live.step_effect().expect("load step").store, None);
+}
+
+#[test]
+fn step_effects_never_claim_a_write_for_cycles_groups_or_rewinds() {
+    let mut live = paused_stores();
+    live.timeline.set_enabled(true);
+    live.step_instructions(5);
+    let effect = live.step_effect().expect("group");
+    assert_eq!((effect.retired, effect.store), (5, None));
+    live.step_in();
+    assert!(live.restore_timepoint(0));
+    assert_eq!(live.step_effect(), None);
+    assert_eq!(live.pause_reason(), PauseReason::Rewind);
+    live.resume();
+    assert_eq!(live.step_effect(), None);
+}
+
+#[test]
+fn store_tracing_does_not_change_execution() {
+    let artifacts = build_asm_artifacts(STORES);
+    let mut plain = LiveMachine::new_freestanding(&artifacts).expect("plain");
+    let mut traced = LiveMachine::new_freestanding(&artifacts).expect("traced");
+    traced.trace_stores();
+    for live in [&mut plain, &mut traced] {
+        live.step_cycles(60);
+    }
+    let state = |live: &LiveMachine| (live.registers().pc, live.registers().x);
+    assert_eq!(state(&plain), state(&traced));
+    assert_eq!(plain.vm().insns_retired(), traced.vm().insns_retired());
+}
+
+#[test]
+fn the_pause_reason_names_what_stopped_the_machine() {
+    let mut live = paused_stores();
+    assert_eq!(live.pause_reason(), PauseReason::Entry);
+    live.step_in();
+    assert_eq!(live.pause_reason(), PauseReason::Step);
+    let done = live.resolve_breakpoint("done").expect("done");
+    live.run_to(done);
+    live.drive(10_000, LONG_BUDGET);
+    assert_eq!(live.pause_reason(), PauseReason::Target);
+    live.resume();
+    live.drive(100, LONG_BUDGET);
+    live.pause();
+    assert_eq!(live.pause_reason(), PauseReason::Requested);
+
+    let mut live = paused_stores();
+    live.breakpoints.insert(done);
+    live.resume();
+    live.drive(10_000, LONG_BUDGET);
+    assert_eq!(live.pause_reason(), PauseReason::Breakpoint);
+}

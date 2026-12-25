@@ -4,8 +4,8 @@ use eframe::egui;
 use full_stack::build::is_asm_path;
 use full_stack::compilation_pipeline::TargetMode;
 use full_stack::runconfig::{
-    BuildRef, FsMount, PresentMode, RunConfigSeverity, RunKind, name_conflicts,
-    run_config_from_manifest, validate_config,
+    BuildRef, FsMount, PresentMode, RunConfigDiagnostic, RunConfigField, RunConfigSeverity,
+    RunKind, name_conflicts, run_config_from_manifest, validate_config,
 };
 use full_stack::target_mode::infer_target_mode_for_source;
 use full_stack::workspace::VPath;
@@ -223,11 +223,12 @@ impl FullStackApp {
 
         {
             let fs = self.workspace.fs();
+            let problems = validate_config(&original, fs);
             chrome::indented(ui, |ui| {
-                config_fields(ui, &mut config, manifests);
+                config_fields(ui, &mut config, manifests, &problems, name_conflict);
                 mount_editor(ui, &mut config, &mut host_buf, &mut guest_buf);
+                field_problems(ui, &problems, RunConfigField::Mounts);
                 breakpoints_editor(ui, &mut config);
-                config_details(ui, &config, fs, name_conflict);
                 ui.add_space(metrics::SECTION_GAP);
                 ui.horizontal(|ui| {
                     if editor_button(ui, "Duplicate") {
@@ -298,6 +299,8 @@ fn config_fields(
     ui: &mut egui::Ui,
     config: &mut full_stack::runconfig::RunConfig,
     manifests: &[VPath],
+    problems: &[RunConfigDiagnostic],
+    name_conflict: bool,
 ) {
     field_row(ui, "Name", |ui| {
         // Typing a name overrides the manifest title, so run.toml starts storing it.
@@ -315,6 +318,11 @@ fn config_fields(
             config.name_from_manifest = false;
         }
     });
+    field_problems(ui, problems, RunConfigField::Name);
+    if name_conflict {
+        let text = "Another configuration has this name.";
+        ui.label(theme::ui(text, theme::WARNING));
+    }
     field_row(ui, "Kind", |ui| {
         combo(ui, "cfg_kind", kind_tag(config.kind), |ui| {
             for kind in [RunKind::Hosted, RunKind::KernelBoot, RunKind::Freestanding] {
@@ -334,6 +342,7 @@ fn config_fields(
             }
         });
     });
+    field_problems(ui, problems, RunConfigField::Build);
     field_row(ui, "Display", |ui| {
         combo(ui, "cfg_present", present_tag(config.run.present), |ui| {
             for mode in [
@@ -428,25 +437,13 @@ fn breakpoints_editor(ui: &mut egui::Ui, config: &mut full_stack::runconfig::Run
     });
 }
 
-fn config_details(
-    ui: &mut egui::Ui,
-    config: &full_stack::runconfig::RunConfig,
-    fs: &dyn full_stack::workspace::WorkspaceFs,
-    name_conflict: bool,
-) {
-    if name_conflict {
-        ui.add_space(metrics::SECTION_GAP);
-        ui.label(theme::ui(
-            "Another configuration has this name.",
-            theme::WARNING,
-        ));
-    }
-    for diag in validate_config(config, fs) {
-        let color = match diag.severity {
+fn field_problems(ui: &mut egui::Ui, problems: &[RunConfigDiagnostic], field: RunConfigField) {
+    for problem in problems.iter().filter(|problem| problem.field == field) {
+        let color = match problem.severity {
             RunConfigSeverity::Error => theme::DANGER,
             RunConfigSeverity::Warning => theme::WARNING,
         };
-        ui.label(theme::ui(diag.message, color));
+        ui.label(theme::ui(theme::sentence(&problem.message), color));
     }
 }
 

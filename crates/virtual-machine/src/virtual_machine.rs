@@ -8,7 +8,7 @@ pub use crate::cpu::csr::CsrSnapshot;
 use crate::cpu::pipeline::TickOutcome;
 pub use crate::cpu::pipeline::{CpuPipelineFeed, PipelineStats, StageEntry};
 pub use crate::cpu::{ArchitecturalState, StepOutcome};
-use crate::cpu::{Cpu, FunctionalCore, RetireEvent};
+use crate::cpu::{Cpu, FunctionalCore, RetireEvent, StoreTrace};
 use crate::elf_parser::{ParsedElf, align_up};
 use crate::error::VmError;
 use crate::memory::MemoryAccess as _;
@@ -408,6 +408,22 @@ impl VirtualMachine {
     /// Read a physical byte without device side effects, if available.
     pub fn peek_physical_byte(&self, pa: u64) -> Option<u8> {
         self.bus.debug_byte(pa)
+    }
+
+    /// Record each store and the bytes it replaced. Off by default; the guest's
+    /// results and timing are the same either way.
+    pub fn set_store_tracing(&mut self, on: bool) {
+        self.cpu.set_store_tracing(on);
+    }
+
+    /// The store made by the most recently retired instruction, while tracing.
+    pub fn retired_store(&self) -> Option<StoreTrace> {
+        self.cpu.retired_store()
+    }
+
+    /// A store already in memory whose instruction has not retired, while tracing.
+    pub fn unretired_store(&self) -> Option<StoreTrace> {
+        self.cpu.unretired_store()
     }
 
     /// Read `len` bytes of guest memory at virtual `addr` through the current

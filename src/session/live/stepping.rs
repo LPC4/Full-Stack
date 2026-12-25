@@ -1,8 +1,8 @@
 use super::device_io::append_terminal_bytes;
 use super::{
     CLOCK_CHECK_INTERVAL, DecodedInsn, Duration, INSTRUCTION_STEP_CYCLE_CAP, LiveMachine,
-    MachineState, SOURCE_LINE_STEP_CYCLE_CAP, SOURCE_LINE_STEP_TIME_CAP, StepOutcome, UART_LOG_CAP,
-    decoder,
+    MachineState, PauseReason, SOURCE_LINE_STEP_CYCLE_CAP, SOURCE_LINE_STEP_TIME_CAP, StepEffect,
+    StepOutcome, UART_LOG_CAP, decoder,
 };
 
 impl LiveMachine {
@@ -17,6 +17,7 @@ impl LiveMachine {
         while stepped < max_steps {
             if self.breakpoint_hit() {
                 self.state = MachineState::Paused;
+                self.pause_reason = self.stop_reason();
                 self.temp_breakpoint = None;
                 break;
             }
@@ -74,7 +75,9 @@ impl LiveMachine {
         if self.state.is_alive() {
             self.state = MachineState::Paused;
         }
+        self.pause_reason = PauseReason::Rewind;
         self.prev_step_regs = None;
+        self.step_effect = None;
         self.resumed_from = None;
         self.temp_breakpoint = None;
         true
@@ -127,12 +130,13 @@ impl LiveMachine {
         if !self.state.is_alive() || count == 0 {
             return;
         }
-        self.prev_step_regs = Some(self.registers());
+        let before = self.begin_step();
         for _ in 0..count {
             if !self.step_once() {
                 break;
             }
         }
+        self.finish_step(&before);
         if self.state.is_alive() {
             self.state = MachineState::Paused;
         }
@@ -177,10 +181,11 @@ impl LiveMachine {
             .source_for_pc(self.registers().pc)
             .filter(|(file, _)| !file.is_empty())
             .map(|(file, line)| (file.to_owned(), line));
-        self.prev_step_regs = Some(self.registers());
+        let before = self.begin_step();
         let clock = SliceClock::start();
         let mut cycles = 0;
         let mut retired = self.vm.insns_retired();
+        let mut stopped_at_breakpoint = false;
         // While set, we are inside a call: run until the pc returns here so
         // line checks never observe callee lines (notably the stdlib's).
         let mut skip_until = over_calls.then(|| self.step_over_target()).flatten();
@@ -200,6 +205,7 @@ impl LiveMachine {
             retired = now_retired;
             // A user breakpoint inside a skipped call still stops the step.
             if self.breakpoint_hit() {
+                stopped_at_breakpoint = true;
                 self.temp_breakpoint = None;
                 break;
             }
@@ -217,6 +223,10 @@ impl LiveMachine {
             }
             skip_until = over_calls.then(|| self.step_over_target()).flatten();
         }
+        self.finish_step(&before);
+        if stopped_at_breakpoint {
+            self.pause_reason = PauseReason::Breakpoint;
+        }
         if self.state.is_alive() {
             self.state = MachineState::Paused;
         }
@@ -230,7 +240,7 @@ impl LiveMachine {
         if !self.state.is_alive() || count == 0 {
             return;
         }
-        self.prev_step_regs = Some(self.registers());
+        let before = self.begin_step();
         let target = self
             .vm
             .insns_retired()
@@ -244,6 +254,7 @@ impl LiveMachine {
             }
             cycles += 1;
         }
+        self.finish_step(&before);
         if self.state.is_alive() {
             self.state = MachineState::Paused;
         }
@@ -254,6 +265,11 @@ impl LiveMachine {
     pub fn pause(&mut self) {
         if self.state == MachineState::Running {
             self.state = MachineState::Paused;
+            self.pause_reason = if self.steps == 0 {
+                PauseReason::Entry
+            } else {
+                PauseReason::Requested
+            };
             self.temp_breakpoint = None;
             // Interval captures can be tens of thousands of instructions stale;
             // give the scrubber a tick exactly where the user paused.
@@ -265,6 +281,7 @@ impl LiveMachine {
         if self.state == MachineState::Paused {
             self.resumed_from = Some(self.vm.peek_pc());
             self.prev_step_regs = None;
+            self.step_effect = None;
             self.state = MachineState::Running;
         }
     }
@@ -287,7 +304,42 @@ impl LiveMachine {
     }
 }
 
+struct StepStart {
+    pc: u64,
+    retired: u64,
+}
+
 impl LiveMachine {
+    fn begin_step(&mut self) -> StepStart {
+        let registers = self.registers();
+        let pc = registers.pc;
+        self.prev_step_regs = Some(registers);
+        self.step_effect = None;
+        StepStart {
+            pc,
+            retired: self.vm.insns_retired(),
+        }
+    }
+
+    // Only a lone instruction that retired gets its store reported.
+    fn finish_step(&mut self, start: &StepStart) {
+        self.pause_reason = PauseReason::Step;
+        let retired = self.vm.insns_retired().saturating_sub(start.retired);
+        let store = self
+            .vm
+            .retired_store()
+            .filter(|store| retired == 1 && store.pc == start.pc);
+        self.step_effect = Some(StepEffect { retired, store });
+    }
+
+    fn stop_reason(&self) -> PauseReason {
+        if self.breakpoints.contains(&self.vm.peek_pc()) {
+            PauseReason::Breakpoint
+        } else {
+            PauseReason::Target
+        }
+    }
+
     // Returns false when the session left Running/Paused and stepping must stop.
     fn step_once(&mut self) -> bool {
         match self.vm.step() {

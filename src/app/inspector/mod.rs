@@ -197,7 +197,7 @@ impl FullStackApp {
     pub(super) fn inspector_content(&mut self, ui: &mut egui::Ui, pane: InspectorPane) {
         let caps = self.inspector_capabilities();
         if !caps.allows(pane) {
-            chrome::centered_hint(ui, unavailable_hint(pane));
+            self.unavailable_pane(ui, pane);
             return;
         }
         match pane {
@@ -219,6 +219,21 @@ impl FullStackApp {
             InspectorPane::GuestFs => self.guest_fs_pane(ui),
             InspectorPane::Trace => self.trace_pane(ui),
         }
+    }
+
+    fn unavailable_pane(&mut self, ui: &mut egui::Ui, pane: InspectorPane) {
+        let hint = unavailable_hint(pane);
+        if !self.debugger_focused() || !self.debug_workspace.offers_lesson_layout() {
+            chrome::centered_hint(ui, hint);
+            return;
+        }
+        ui.add_space((ui.available_height() / 2.0 - metrics::ACTION_BUTTON_HEIGHT).max(0.0));
+        ui.vertical_centered(|ui| {
+            ui.label(theme::ui(hint, theme::TEXT_DIM));
+            if chrome::text_button(ui, "Use the Lesson layout", theme::TEXT).clicked() {
+                self.debug_workspace.show_lesson_layout();
+            }
+        });
     }
 
     fn pane_selector(&mut self, ui: &mut egui::Ui, caps: Capabilities) {

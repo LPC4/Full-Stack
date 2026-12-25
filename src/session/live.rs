@@ -18,7 +18,7 @@ use asm_to_binary::assembler::link_layout::LinkLayout;
 use std::collections::BTreeSet;
 use std::time::Duration;
 use virtual_machine::cpu::{
-    StepOutcome,
+    StepOutcome, StoreTrace,
     decoder::{self, DecodedInsn},
 };
 use virtual_machine::virtual_machine::VirtualMachine;
@@ -49,6 +49,37 @@ impl MachineState {
     }
 }
 
+/// Why the machine last stopped.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PauseReason {
+    /// Before the first instruction.
+    #[default]
+    Entry,
+    Requested,
+    Breakpoint,
+    /// The one-shot target of run-to or step-out.
+    Target,
+    Step,
+    /// A time-travel frame was restored.
+    Rewind,
+}
+
+/// What a completed step did, beyond the register differences.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StepEffect {
+    pub retired: u64,
+    /// The memory write, known only when a single instruction retired.
+    pub store: Option<StoreTrace>,
+}
+
+/// The memory access the instruction at the pc is about to make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryAccess {
+    pub is_store: bool,
+    pub address: u64,
+    pub size: u8,
+}
+
 pub struct LiveMachine {
     vm: VirtualMachine,
     pub state: MachineState,
@@ -70,6 +101,8 @@ pub struct LiveMachine {
     // One-shot run-to-cursor breakpoint; cleared whenever the machine pauses.
     temp_breakpoint: Option<u64>,
     prev_step_regs: Option<RegisterSnapshot>,
+    step_effect: Option<StepEffect>,
+    pause_reason: PauseReason,
     /// Time-travel history; off by default, enabled from the machine dock.
     pub timeline: TimeMachine,
 }

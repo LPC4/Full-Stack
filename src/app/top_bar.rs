@@ -23,6 +23,9 @@ impl FullStackApp {
             ui.add_space(GROUP_GAP);
             ui.spacing_mut().interact_size.y = TOP_BAR_CONTROL_HEIGHT;
             self.open_folder_menu(ui);
+            if !separate_target {
+                self.lesson_button(ui);
+            }
             let row = ui.max_rect();
             let mut free = egui::Rangef::new(ui.cursor().left(), row.right());
             if separate_target {
@@ -37,6 +40,7 @@ impl FullStackApp {
         if narrow {
             ui.horizontal(|ui| {
                 ui.set_height(metrics::TOP_BAR_HEIGHT);
+                ui.add_space(metrics::PANEL_INSET_X);
                 self.session_bar(ui, now, separate_target);
             });
         }
@@ -141,21 +145,44 @@ impl FullStackApp {
         .on_hover_text("Open a workspace folder");
     }
 
+    fn lesson_button(&self, ui: &mut egui::Ui) {
+        let Some(lesson) = self.lesson_to_return_to() else {
+            return;
+        };
+        let label = if self.lesson.is_some() {
+            "Return to lesson"
+        } else {
+            "Open lesson"
+        };
+        let hint = if cfg!(target_arch = "wasm32") {
+            "Show the lesson in the Guide tab. This session keeps its state."
+        } else {
+            "Open the published lesson in your browser. Needs a connection."
+        };
+        if ui
+            .button(theme::ui(label, theme::TEXT))
+            .on_hover_text(hint)
+            .clicked()
+        {
+            open_lesson(ui.ctx(), &lesson);
+        }
+    }
+
     fn launch_controls(&mut self, ui: &mut egui::Ui, now: f64) {
         if primary_button(ui, &format!("{} Run", icons::RUN))
-            .on_hover_text("Run (Ctrl+R / F5)")
+            .on_hover_ui(|ui| self.launch_hint(ui, "Run (Ctrl+R / F5)"))
             .clicked()
         {
             self.run_selected_config(now);
         }
         if action_button(ui, &format!("{} Debug", icons::DEBUG))
-            .on_hover_text("Run paused at entry (Shift+F5)")
+            .on_hover_ui(|ui| self.launch_hint(ui, "Run paused at entry (Shift+F5)"))
             .clicked()
         {
             self.debug_selected_config(now);
         }
         if action_button(ui, &format!("{} Build", icons::BUILD))
-            .on_hover_text("Build (Ctrl+B)")
+            .on_hover_ui(|ui| self.launch_hint(ui, "Build (Ctrl+B)"))
             .clicked()
         {
             self.build_selected_config(now);
@@ -252,45 +279,6 @@ impl FullStackApp {
             live.step_out();
         }
     }
-
-    pub(super) fn config_selector(&mut self, ui: &mut egui::Ui, width: f32) {
-        if self.configs().is_empty() {
-            ui.label(theme::label("no run configs"));
-            return;
-        }
-        let selected = self
-            .selected_config()
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| "select".to_owned());
-        let mut chosen = None;
-        ui.allocate_ui_with_layout(
-            egui::vec2(width, TOP_BAR_CONTROL_HEIGHT),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                egui::ComboBox::from_id_salt("run_config")
-                    .icon(super::chrome::combo_caret)
-                    .width(width)
-                    .truncate()
-                    .selected_text(theme::ui(&selected, theme::TEXT))
-                    .show_ui(ui, |ui| {
-                        for (idx, config) in self.configs().iter().enumerate() {
-                            let active = idx == self.selected_config;
-                            if ui
-                                .selectable_label(active, theme::ui(&config.name, theme::TEXT))
-                                .clicked()
-                            {
-                                chosen = Some(idx);
-                            }
-                        }
-                    })
-                    .response
-                    .on_hover_text(selected);
-            },
-        );
-        if let Some(idx) = chosen {
-            self.request_config(idx);
-        }
-    }
 }
 
 const HEADER_TEXT_SIZE: f32 = 13.0;
@@ -350,14 +338,6 @@ fn surface_tab(ui: &mut egui::Ui, label: &str, width: f32, current: bool) -> egu
     if current {
         super::chrome::front_tab(ui.painter(), rect, theme::ELECTRIC);
     }
-    if resp.has_focus() {
-        ui.painter().rect_stroke(
-            rect,
-            0.0,
-            ui.visuals().selection.stroke,
-            egui::StrokeKind::Inside,
-        );
-    }
     let color = if current || resp.hovered() {
         theme::TEXT_STRONG
     } else {
@@ -373,6 +353,20 @@ fn surface_tab(ui: &mut egui::Ui, label: &str, width: f32, current: bool) -> egu
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+const PUBLISHED_GUIDE: &str = "https://lpc4.github.io/Full-Stack/guide/";
+
+fn open_lesson(ctx: &egui::Context, lesson: &crate::web_reference::LessonPath) {
+    #[cfg(target_arch = "wasm32")]
+    let (guide, shown) = ("../guide/", crate::web_reference::return_to_lesson(lesson));
+    #[cfg(not(target_arch = "wasm32"))]
+    let (guide, shown) = (PUBLISHED_GUIDE, false);
+    if !shown {
+        let url = format!("{guide}{}", lesson.as_str());
+        ctx.open_url(egui::OpenUrl::new_tab(url));
+    }
+}
+
 fn open_guide(ctx: &egui::Context) {
     #[cfg(target_arch = "wasm32")]
     {
@@ -381,9 +375,7 @@ fn open_guide(ctx: &egui::Context) {
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    ctx.open_url(egui::OpenUrl::new_tab(
-        "https://lpc4.github.io/Full-Stack/guide/",
-    ));
+    ctx.open_url(egui::OpenUrl::new_tab(PUBLISHED_GUIDE));
 }
 
 fn menu_item(ui: &mut egui::Ui, label: &str) -> egui::Response {

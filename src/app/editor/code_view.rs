@@ -538,7 +538,7 @@ pub(super) fn gutter(
             pos2(rect.left(), rect.top() + (line - 1) as f32 * pitch),
             vec2(rect.width(), pitch),
         );
-        let resp = ui.interact(line_rect, ui.id().with(("gutter_bp", line)), Sense::click());
+        let resp = ui.interact(line_rect, ui.id().with(("gutter_bp", line)), Sense::CLICK);
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(
                 egui::WidgetType::Button,

@@ -25,6 +25,8 @@ impl LiveMachine {
             resumed_from: None,
             temp_breakpoint: None,
             prev_step_regs: None,
+            step_effect: None,
+            pause_reason: super::PauseReason::Entry,
             timeline: TimeMachine::new(50_000, 8, 64),
         })
     }
@@ -52,6 +54,8 @@ impl LiveMachine {
             resumed_from: None,
             temp_breakpoint: None,
             prev_step_regs: None,
+            step_effect: None,
+            pause_reason: super::PauseReason::Entry,
             timeline: TimeMachine::new(50_000, 8, 64),
         })
     }
@@ -84,6 +88,8 @@ impl LiveMachine {
             resumed_from: None,
             temp_breakpoint: None,
             prev_step_regs: None,
+            step_effect: None,
+            pause_reason: super::PauseReason::Entry,
             timeline: TimeMachine::new(50_000, 8, 64),
         })
     }

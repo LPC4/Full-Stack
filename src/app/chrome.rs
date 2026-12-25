@@ -32,6 +32,32 @@ pub(super) fn panel_header(ui: &mut egui::Ui, title: &str) {
     );
 }
 
+/// Outlines the focused control while the keyboard moves focus, and hides on a click.
+pub(super) fn keyboard_focus_ring(
+    ctx: &egui::Context,
+    shown: &mut bool,
+    focused_before: Option<egui::Id>,
+) {
+    let focused = ctx.memory(|memory| memory.focused());
+    let (tabbed, clicked) = ctx.input(|i| (i.key_pressed(egui::Key::Tab), i.pointer.any_pressed()));
+    if clicked {
+        *shown = false;
+    } else if tabbed && focused != focused_before {
+        *shown = true;
+    }
+    if let Some(control) = focused
+        .filter(|_| *shown)
+        .and_then(|id| ctx.read_response(id))
+    {
+        ctx.layer_painter(control.layer_id).rect_stroke(
+            control.interact_rect,
+            0.0,
+            ctx.global_style().visuals.selection.stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
 pub(super) fn combo_caret(
     ui: &egui::Ui,
     rect: egui::Rect,
@@ -129,14 +155,6 @@ pub(super) fn segmented(ui: &mut egui::Ui, options: &[&str], selected: usize) ->
         });
         if i == selected {
             painter.rect_filled(seg, 0.0, theme::SURFACE_ALT);
-        }
-        if resp.has_focus() {
-            painter.rect_stroke(
-                seg,
-                0.0,
-                ui.visuals().selection.stroke,
-                egui::StrokeKind::Inside,
-            );
         }
         if resp.clicked() && i != selected {
             clicked = Some(i);
@@ -244,14 +262,6 @@ pub(super) fn view_tab(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Re
         theme::TEXT_DIM
     };
     painter.text(rect.center(), Align2::CENTER_CENTER, label, font, color);
-    if resp.has_focus() {
-        painter.rect_stroke(
-            rect,
-            0.0,
-            ui.visuals().selection.stroke,
-            egui::StrokeKind::Inside,
-        );
-    }
     resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, active, label)
     });

@@ -10,7 +10,8 @@ pub mod state;
 pub mod tree;
 
 pub use bundle::{
-    lessons_workspace, populate_demo_workspace, populate_lessons_workspace, sample_workspace,
+    is_lesson_source, lessons_workspace, populate_demo_workspace, populate_lessons_workspace,
+    sample_workspace,
 };
 pub use document::{Diagnostic, DiagnosticSeverity, Document};
 pub use fs::{DirEntry, EntryKind, Meta, WorkspaceFs};

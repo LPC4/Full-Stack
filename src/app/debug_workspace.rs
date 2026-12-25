@@ -1,11 +1,13 @@
 mod saved;
+mod trail;
 
 use super::{FullStackApp, chrome, inspector::InspectorPane as Inspect, metrics};
 use crate::ui::theme;
 use eframe::egui;
 use egui_dock::{DockArea, DockState, NodeIndex, NodePath, Split, Style, TabInsert, TabViewer};
-use full_stack::session::MachineState;
+use full_stack::session::{MachineState, PauseReason};
 use serde::{Deserialize, Serialize};
+pub(super) use trail::{MemoryPlace, Place};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 enum Pane {
@@ -16,16 +18,18 @@ enum Pane {
     Breakpoints,
     Terminal,
     Inspector(Inspect),
+    Timeline,
 }
 
 impl Pane {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 17] = [
         Self::Source,
         Self::Disassembly,
         Self::Memory,
         Self::Stack,
         Self::Inspector(Inspect::Cpu),
         Self::Breakpoints,
+        Self::Timeline,
         Self::Terminal,
         Self::Inspector(Inspect::CallStack),
         Self::Inspector(Inspect::Pipeline),
@@ -46,6 +50,7 @@ impl Pane {
             Self::Stack => "Stack",
             Self::Breakpoints => "Breakpoints",
             Self::Terminal => "Terminal",
+            Self::Timeline => "Timeline",
             Self::Inspector(Inspect::Cpu) => "Registers",
             Self::Inspector(pane) => pane.label(),
         }
@@ -67,25 +72,25 @@ enum Preset {
 impl Preset {
     fn layout(self) -> Dock {
         use Inspect::{Caches, CallStack, Cpu, Pipeline, Processes, Trace};
-        use Pane::{Breakpoints, Disassembly, Inspector, Memory, Source, Stack};
+        use Pane::{Breakpoints, Disassembly, Inspector, Memory, Source, Stack, Timeline};
         let [top, bottom, right, lower] = match self {
             Self::Lesson => [
                 vec![Source, Disassembly],
                 vec![Memory, Stack],
                 vec![Inspector(Cpu), Inspector(CallStack)],
-                vec![Breakpoints],
+                vec![Breakpoints, Timeline],
             ],
             Self::Cpu => [
                 vec![Disassembly, Source],
                 vec![Inspector(Pipeline), Memory],
                 vec![Inspector(Cpu)],
-                vec![Inspector(Caches), Breakpoints],
+                vec![Inspector(Caches), Breakpoints, Timeline],
             ],
             Self::Kernel => [
                 vec![Inspector(Processes), Source],
                 vec![Memory, Stack],
                 vec![Inspector(Cpu), Inspector(CallStack)],
-                vec![Inspector(Trace), Breakpoints],
+                vec![Inspector(Trace), Breakpoints, Timeline],
             ],
         };
         let mut dock = Dock::new(top);
@@ -111,6 +116,7 @@ pub(super) struct Workspace {
     compact: Option<Pane>,
     inspection: Option<InstructionSelection>,
     reveals: u64,
+    trail: trail::Trail,
     // Right edge of the tabs in the strip above the pane being drawn.
     strip_right: f32,
 }
@@ -125,9 +131,16 @@ impl Default for Workspace {
             compact: None,
             inspection: None,
             reveals: 0,
+            trail: trail::Trail::default(),
             strip_right: 0.0,
         }
     }
+}
+
+// What the toolbar asks the app to do once its borrow ends.
+enum ToolbarAction {
+    BackToPc,
+    Travel { back: bool },
 }
 
 enum Command {
@@ -167,6 +180,25 @@ impl Workspace {
         ui.set_clip_rect(strip);
         let text = theme::mono(text, metrics::STATUS_TEXT_SIZE, theme::TEXT_DIM);
         ui.add(egui::Label::new(text).truncate().selectable(false));
+    }
+
+    pub(super) fn has_timeline(&self) -> bool {
+        self.dock().find_tab(&Pane::Timeline).is_some()
+    }
+
+    // The way out of a Kernel layout that has no kernel behind it.
+    pub(super) fn offers_lesson_layout(&self) -> bool {
+        self.preset == Preset::Kernel
+    }
+
+    pub(super) fn show_lesson_layout(&mut self) {
+        self.preset = Preset::Lesson;
+        self.maximized = None;
+        self.compact = None;
+    }
+
+    pub(super) fn clear_trail(&mut self) {
+        self.trail.clear();
     }
 
     pub(super) fn show_disassembly(&mut self) {
@@ -239,8 +271,13 @@ impl Workspace {
         }
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui, status: Option<(String, egui::Color32)>) -> bool {
-        let mut back_to_pc = false;
+    fn toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        status: Option<(String, egui::Color32)>,
+        paused: bool,
+    ) -> Option<ToolbarAction> {
+        let mut action = None;
         // Painted first, sized last: the row may wrap on a narrow window.
         let band = ui.painter().add(egui::Shape::Noop);
         let band_top = ui.cursor().top();
@@ -300,6 +337,24 @@ impl Workspace {
                     ui.close();
                 }
             });
+            for (back, icon, name) in [
+                (true, theme::icons::CARET_LEFT, "Previous location ([)"),
+                (false, theme::icons::CARET_RIGHT, "Next location (])"),
+            ] {
+                let button = egui::Button::new(theme::ui(icon, theme::TEXT));
+                let enabled = paused && self.trail.can_go(back);
+                let response = ui.add_enabled(enabled, button);
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, name)
+                });
+                if response
+                    .on_hover_text(name)
+                    .on_disabled_hover_text(name)
+                    .clicked()
+                {
+                    action = Some(ToolbarAction::Travel { back });
+                }
+            }
             if self.maximized.is_some() && ui.button("Restore").clicked() {
                 self.maximized = None;
             }
@@ -309,7 +364,9 @@ impl Workspace {
                     format!("Inspecting {:#x}", selection.address),
                     theme::WARNING,
                 ));
-                back_to_pc = chrome::text_button(ui, "Back to PC", theme::TEXT).clicked();
+                if chrome::text_button(ui, "Back to PC", theme::TEXT).clicked() {
+                    action = Some(ToolbarAction::BackToPc);
+                }
             }
         });
         if let Some((text, color)) = status {
@@ -331,7 +388,7 @@ impl Workspace {
             .set(band, egui::Shape::rect_filled(strip, 0.0, theme::CHROME));
         chrome::hairline(ui);
         ui.spacing_mut().item_spacing.y = spacing;
-        back_to_pc
+        action
     }
 
     fn pane_menu(&mut self, ui: &mut egui::Ui, pane: Pane, open: &[Pane]) {
@@ -365,8 +422,21 @@ impl Workspace {
 impl FullStackApp {
     pub(super) fn inspect_instruction(&mut self, address: u64) {
         let Some(live) = &self.live else { return };
+        let from = self
+            .inspected_instruction()
+            .unwrap_or_else(|| live.registers().pc);
+        if self.show_instruction(address) {
+            self.debug_workspace
+                .trail
+                .visit(Place::Instruction(from), Place::Instruction(address));
+        }
+    }
+
+    // False unless a debug session is paused.
+    fn show_instruction(&mut self, address: u64) -> bool {
+        let Some(live) = &self.live else { return false };
         if self.launch_mode != super::LaunchMode::Debug || live.state != MachineState::Paused {
-            return;
+            return false;
         }
         self.debug_workspace.inspection =
             (address != live.registers().pc).then_some(InstructionSelection {
@@ -379,6 +449,26 @@ impl FullStackApp {
         self.debug_workspace.reveals += 1;
         self.code_follow_scrolled = None;
         self.focus_debugger();
+        true
+    }
+
+    fn debugger_paused(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|live| live.state == MachineState::Paused)
+    }
+
+    pub(super) fn travel(&mut self, back: bool) {
+        if !self.debugger_paused() {
+            return;
+        }
+        match self.debug_workspace.trail.go(back) {
+            Some(Place::Instruction(address)) => {
+                self.show_instruction(address);
+            }
+            Some(Place::Memory(place)) => self.memory_view.return_to(place),
+            None => {}
+        }
     }
 
     pub(super) fn inspected_instruction(&self) -> Option<u64> {
@@ -429,8 +519,16 @@ impl FullStackApp {
             Some((file, line)) => format!("{}:{line}", file.rsplit('/').next().unwrap_or(file)),
             None => format!("{:#x}", live.registers().pc),
         };
+        let text = match live.pause_reason() {
+            PauseReason::Entry => format!("{label} at entry, {place}"),
+            PauseReason::Breakpoint => format!("{label} at breakpoint, {place}"),
+            PauseReason::Rewind => format!("Rewound to {place}"),
+            PauseReason::Requested | PauseReason::Target | PauseReason::Step => {
+                format!("{label} at {place}")
+            }
+        };
         // Pausing is routine here, so amber stays reserved for things to notice.
-        Some((format!("{label} at {place}"), theme::TEXT_DIM))
+        Some((text, theme::TEXT_DIM))
     }
 
     pub(super) fn debugger_surface(&mut self, ui: &mut egui::Ui) {
@@ -442,14 +540,19 @@ impl FullStackApp {
             self.clear_instruction_selection();
         }
         let status = self.debugger_status();
+        let paused = self.debugger_paused();
         let workspace = &mut self.debug_workspace;
         if let Some(command) = workspace.pending.take() {
             workspace.apply(command);
         }
-        if workspace.toolbar(ui, status)
-            && let Some(live) = &self.live
-        {
-            self.inspect_instruction(live.registers().pc);
+        match workspace.toolbar(ui, status, paused) {
+            Some(ToolbarAction::BackToPc) => {
+                if let Some(live) = &self.live {
+                    self.inspect_instruction(live.registers().pc);
+                }
+            }
+            Some(ToolbarAction::Travel { back }) => self.travel(back),
+            None => {}
         }
         let workspace = &mut self.debug_workspace;
         if let Some(pane) = workspace.maximized.or(workspace.compact) {
@@ -530,6 +633,11 @@ impl FullStackApp {
     }
 
     pub(super) fn route_memory_request(&mut self, ctx: &egui::Context) {
+        if let Some((from, to)) = self.memory_view.jumped.take() {
+            self.debug_workspace
+                .trail
+                .visit(Place::Memory(from), Place::Memory(to));
+        }
         if std::mem::take(&mut self.memory_view.reveal_memory) {
             self.debug_workspace.pending = Some(Command::Reveal(Pane::Memory));
             ctx.request_repaint();
@@ -563,7 +671,12 @@ impl FullStackApp {
                     }
                 }
                 if self.memory_view.follow.is_some() {
-                    ui.horizontal(|ui| self.memory_view.follow_control(ui));
+                    ui.add_space(metrics::PANEL_HEADER_PAD_Y);
+                    ui.horizontal(|ui| {
+                        ui.set_height(metrics::SEGMENT_HEIGHT);
+                        ui.add_space(metrics::PANEL_INSET_X);
+                        self.memory_view.follow_control(ui);
+                    });
                 }
                 self.show_memory(ui);
             }
@@ -573,6 +686,7 @@ impl FullStackApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| self.machine_dock(ui));
             }
+            Pane::Timeline => self.timeline_pane(ui),
             Pane::Inspector(pane) => {
                 ui.add_space(metrics::SECTION_GAP);
                 self.inspector_content(ui, pane);

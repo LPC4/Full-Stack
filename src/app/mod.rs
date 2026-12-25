@@ -29,6 +29,7 @@ mod quick_open;
 mod search;
 mod settings;
 mod status_bar;
+mod target_picker;
 mod terminal;
 mod tool_window;
 mod top_bar;
@@ -182,10 +183,18 @@ pub struct FullStackApp {
     last_build: Option<full_stack::session::BuildOutcome>,
     pub(super) settings: settings::AppSettings,
     pub(super) settings_open: bool,
+    settings_section: settings::SectionNav,
+    // The widget that had the keyboard when Settings covered it.
+    settings_return: Option<egui::Id>,
+    keyboard_focus: bool,
+    // Search text of the open target list; None while it is closed.
+    target_filter: Option<String>,
     pending_config: Option<usize>,
     screen_visible: Option<bool>,
     pub(super) repository_paths: HashMap<VPath, VPath>,
     reference_jump: Option<(VPath, usize)>,
+    // The lesson this tab was opened from.
+    lesson: Option<crate::web_reference::LessonPath>,
 }
 
 impl FullStackApp {
@@ -214,6 +223,7 @@ impl FullStackApp {
         if let Some(storage) = cc.storage {
             app.debug_workspace.load(storage);
         }
+        app.lesson = startup.lesson;
         if let Some(reference) = startup.document {
             app.open_repository_reference(reference, startup.status);
         } else if startup.status.is_some() {
@@ -273,10 +283,15 @@ impl FullStackApp {
             last_build: None,
             settings,
             settings_open: false,
+            settings_section: settings::SectionNav::default(),
+            settings_return: None,
+            keyboard_focus: false,
+            target_filter: None,
             pending_config: None,
             screen_visible: None,
             repository_paths: HashMap::new(),
             reference_jump: None,
+            lesson: None,
         };
         if !app.workspace.run_configs().configs.is_empty() {
             app.select_config(0);
@@ -499,6 +514,8 @@ impl eframe::App for FullStackApp {
         let now = ui.input(|i| i.time);
         self.drive_live_machine(ui.ctx());
         self.poll_idle_check(ui.ctx(), now);
+        let settings_were_open = self.settings_open;
+        let focused = ui.memory(|memory| memory.focused());
         self.handle_shortcuts(ui, now);
         let build_glow_t = self.build_glow_t(now);
         if build_glow_t.is_some() {
@@ -573,6 +590,8 @@ impl eframe::App for FullStackApp {
             self.framebuffer_window(ui.ctx());
         }
         self.confirm_config_switch(ui.ctx());
+        self.track_settings_focus(ui.ctx(), settings_were_open, focused);
+        chrome::keyboard_focus_ring(ui.ctx(), &mut self.keyboard_focus, focused);
     }
 }
 

@@ -1,7 +1,7 @@
 //! Instruction-level debugger views: a disassembly window
 //! around the live pc and a hex memory view with a VA/PA toggle.
 
-use super::{FullStackApp, chrome, metrics};
+use super::{FullStackApp, chrome, debug_workspace::MemoryPlace, metrics};
 use crate::ui::theme;
 use eframe::egui;
 use egui::{Align2, FontId, Sense, pos2, vec2};
@@ -24,6 +24,8 @@ pub(crate) struct MemoryViewState {
     pub(super) reveal_memory: bool,
     pub(super) follow: Option<usize>,
     reveal: bool,
+    // The last jump, for the debugger's back and forward trail.
+    pub(super) jumped: Option<(MemoryPlace, MemoryPlace)>,
 }
 
 impl Default for MemoryViewState {
@@ -38,6 +40,7 @@ impl Default for MemoryViewState {
             reveal_memory: false,
             follow: None,
             reveal: true,
+            jumped: None,
         }
     }
 }
@@ -398,7 +401,7 @@ impl FullStackApp {
                         } else {
                             "unavailable"
                         };
-                        caption_row(ui, &format!("{addr:#x}   {reason}"));
+                        caption_row(ui, &format!("{}   {reason}", format_addr(addr)));
                         continue;
                     }
                     let row_start = ui.cursor().min;
@@ -426,13 +429,18 @@ impl FullStackApp {
             });
     }
 
-    pub(super) fn show_stack(&self, ui: &mut egui::Ui) {
+    pub(super) fn show_stack(&mut self, ui: &mut egui::Ui) {
         let Some(live) = self.live.as_ref() else {
             chrome::centered_hint(ui, "No machine session. Press Run to start one.");
             return;
         };
         let Some(model) = stack_model(live) else {
-            chrome::centered_hint(ui, "Stack pointer is not in the RAM stack region.");
+            let hint = if live.registers().x[2] == STACK_TOP {
+                "The stack is empty. Values appear here once the program pushes them."
+            } else {
+                "Stack pointer is not in the RAM stack region."
+            };
+            chrome::centered_hint(ui, hint);
             return;
         };
 
@@ -457,6 +465,7 @@ impl FullStackApp {
         ui.add_space(metrics::PANEL_HEADER_PAD_BOTTOM);
         chrome::hairline(ui);
 
+        let mut action = None;
         let grid = Grid::new(ui);
         let min_width = grid.x(0.0, STACK_COLS) + 2.0 * metrics::PANEL_INSET_X;
         egui::ScrollArea::both()
@@ -469,11 +478,24 @@ impl FullStackApp {
                     match row {
                         StackRow::Caption(text) => caption_row(ui, text),
                         StackRow::Frame { name, bytes } => frame_row(ui, &grid, name, *bytes),
-                        StackRow::Slot(slot) => stack_row(ui, &grid, slot),
+                        StackRow::Slot(slot) => {
+                            let mapped = slot.value != 0 && live.translate(slot.value).is_some();
+                            action = stack_row(ui, &grid, slot, mapped).or_else(|| action.take());
+                        }
                     }
                 }
             });
+        match action {
+            Some(StackAction::ShowInMemory(address)) => self.memory_view.reveal_virtual(address),
+            Some(StackAction::InspectCaller(address)) => self.inspect_instruction(address),
+            None => {}
+        }
     }
+}
+
+enum StackAction {
+    ShowInMemory(u64),
+    InspectCaller(u64),
 }
 
 fn parse_address(text: &str) -> Option<u64> {
@@ -529,29 +551,66 @@ impl MemoryViewState {
         }
     }
 
-    pub(super) fn reveal_physical(&mut self, addr: u64) {
-        self.process = None;
-        self.physical = true;
+    fn place(&self) -> MemoryPlace {
+        MemoryPlace {
+            address: self.addr,
+            physical: self.physical,
+            process: self.process,
+        }
+    }
+
+    fn jump(&mut self, to: MemoryPlace) {
+        // Several jumps in one frame still start from where the reader was.
+        let from = self.jumped.map_or_else(|| self.place(), |(from, _)| from);
+        self.show(to);
+        self.jumped = Some((from, to));
+    }
+
+    fn show(&mut self, place: MemoryPlace) {
+        self.process = place.process;
+        self.physical = place.physical;
+        self.set_addr(place.address);
+    }
+
+    pub(super) fn return_to(&mut self, place: MemoryPlace) {
+        self.show(place);
         self.reveal_memory = true;
-        self.set_addr(addr);
+    }
+
+    pub(super) fn reveal_physical(&mut self, addr: u64) {
+        self.reveal_memory = true;
+        self.jump(MemoryPlace {
+            address: addr,
+            physical: true,
+            process: None,
+        });
+    }
+
+    /// Bring Memory forward at an address the CPU can see.
+    pub(super) fn reveal_virtual(&mut self, addr: u64) {
+        self.reveal_memory = true;
+        self.reveal_cpu(addr);
     }
 
     pub(super) fn reveal_process(&mut self, pid: u64, root_pa: u64, addr: u64) {
-        self.process = Some((pid, root_pa));
-        self.physical = false;
         self.reveal_memory = true;
-        self.set_addr(addr);
+        self.jump(MemoryPlace {
+            address: addr,
+            physical: false,
+            process: Some((pid, root_pa)),
+        });
     }
 
     pub(super) fn reveal_cpu(&mut self, addr: u64) {
-        self.process = None;
-        self.physical = false;
-        self.set_addr(addr);
+        self.jump(MemoryPlace {
+            address: addr,
+            physical: false,
+            process: None,
+        });
     }
 
     pub(super) fn follow_register(&mut self, index: usize, value: u64) {
-        self.reveal_memory = true;
-        self.reveal_cpu(value);
+        self.reveal_virtual(value);
         self.follow = Some(index);
     }
 
@@ -648,6 +707,7 @@ struct StackSlot {
     sp_off: u64,
     is_fp: bool,
     is_sp: bool,
+    is_return_address: bool,
     note: Option<(String, egui::Color32)>,
 }
 
@@ -764,6 +824,7 @@ fn stack_model(live: &full_stack::session::LiveMachine) -> Option<StackModel> {
             sp_off: addr - sp,
             is_fp: addr == fp,
             is_sp: addr == sp,
+            is_return_address: saved_ra.contains(&addr),
             note,
         }));
         if addr < low + 8 {
@@ -817,12 +878,23 @@ fn frame_row(ui: &mut egui::Ui, grid: &Grid, name: &str, bytes: u64) {
     );
 }
 
-fn stack_row(ui: &mut egui::Ui, grid: &Grid, slot: &StackSlot) {
+fn stack_row(
+    ui: &mut egui::Ui,
+    grid: &Grid,
+    slot: &StackSlot,
+    value_is_mapped: bool,
+) -> Option<StackAction> {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, metrics::ROW_HEIGHT), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, metrics::ROW_HEIGHT), Sense::click());
+    resp.widget_info(|| {
+        let name = format!("stack slot {:#x}", slot.addr);
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+    });
     let painter = ui.painter_at(rect);
     if slot.is_sp || slot.is_fp {
         painter.rect_filled(rect, 0.0, theme::SURFACE);
+    } else if resp.hovered() {
+        painter.rect_filled(rect, 0.0, theme::SURFACE_ALT);
     }
 
     let left = rect.left() + metrics::PANEL_INSET_X;
@@ -885,6 +957,37 @@ fn stack_row(ui: &mut egui::Ui, grid: &Grid, slot: &StackSlot) {
             *color,
         );
     }
+
+    let mut action = resp
+        .clicked()
+        .then_some(StackAction::ShowInMemory(slot.addr));
+    resp.context_menu(|ui| {
+        if ui.button("Show in Memory").clicked() {
+            action = Some(StackAction::ShowInMemory(slot.addr));
+            ui.close();
+        }
+        if slot.is_return_address && ui.button("Inspect caller").clicked() {
+            // Return addresses point after the call.
+            action = Some(StackAction::InspectCaller(slot.value.wrapping_sub(4)));
+            ui.close();
+        }
+        let follow = egui::Button::new("Open value as address");
+        if ui
+            .add_enabled(value_is_mapped, follow)
+            .on_disabled_hover_text("The value is not a mapped address")
+            .clicked()
+        {
+            action = Some(StackAction::ShowInMemory(slot.value));
+            ui.close();
+        }
+        if ui.button("Copy value").clicked() {
+            ui.ctx().copy_text(format!("{:x}", slot.value));
+            ui.close();
+        }
+    });
+    resp.on_hover_text("Show in Memory \u{00B7} Right-click for more")
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    action
 }
 
 fn disasm_row(
@@ -992,7 +1095,7 @@ fn jump_target(addr: u64, word: u32, regs: &[u64; 32]) -> Option<u64> {
     }
 }
 
-fn disasm_text(insn: &DecodedInsn, addr: u64, target_label: Option<&str>) -> String {
+pub(super) fn disasm_text(insn: &DecodedInsn, addr: u64, target_label: Option<&str>) -> String {
     match insn {
         DecodedInsn::Jal { rd, imm } => {
             let target = target_label

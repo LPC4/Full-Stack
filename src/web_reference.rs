@@ -14,6 +14,39 @@ pub(crate) struct ReferenceDocument {
 pub(crate) struct StartupReference {
     pub document: Option<ReferenceDocument>,
     pub status: Option<String>,
+    /// The Guide page and heading the reader came from.
+    pub lesson: Option<LessonPath>,
+}
+
+/// A page below the Guide root, such as `cpu/registers/#run`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LessonPath(String);
+
+impl LessonPath {
+    // The value comes from the address bar, so it must not be able to leave the Guide.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn parse(input: &str) -> Option<Self> {
+        let (page, heading) = input.split_once('#').unwrap_or((input, ""));
+        let slug = |text: &str| {
+            text.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        };
+        let page_is_valid = page.is_empty()
+            || page.strip_suffix('/').is_some_and(|page| {
+                page.split('/')
+                    .all(|segment| !segment.is_empty() && slug(segment))
+            });
+        (input.len() <= 200 && page_is_valid && slug(heading)).then(|| Self(input.to_owned()))
+    }
+
+    /// The address that resolves to the lesson about a repository file.
+    pub(crate) fn for_file(path: &VPath) -> Self {
+        Self(format!("?file={}", percent_encode_segment(path.as_str())))
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -107,6 +140,19 @@ pub(crate) fn raw_file_url(path: &VPath) -> String {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) async fn load() -> StartupReference {
+    let lesson = web_sys::window()
+        .and_then(|window| window.location().search().ok())
+        .and_then(|search| web_sys::UrlSearchParams::new_with_str(&search).ok())
+        .and_then(|params| params.get("from"))
+        .and_then(|from| LessonPath::parse(&from));
+    StartupReference {
+        lesson,
+        ..load_document().await
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn load_document() -> StartupReference {
     use gloo_net::http::Request;
 
     let Some(window) = web_sys::window() else {
@@ -266,6 +312,7 @@ pub(crate) async fn load() -> StartupReference {
             line,
         }),
         status,
+        ..StartupReference::default()
     }
 }
 
@@ -295,6 +342,30 @@ pub(crate) fn switch_to_guide() -> bool {
         }
     }
     tab.focus().is_ok()
+}
+
+/// Shows a lesson in the Guide tab. A tab already on that page keeps its scroll and edits.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn return_to_lesson(lesson: &LessonPath) -> bool {
+    let open = || -> Result<(), eframe::wasm_bindgen::JsValue> {
+        let window = web_sys::window().ok_or("no window")?;
+        let here = window.location().href()?;
+        let guide = web_sys::Url::new_with_base("../guide/", &here)?.href();
+        let target = web_sys::Url::new_with_base(lesson.as_str(), &guide)?;
+        let tab = window
+            .open_with_url_and_target("", "full-stack-guide")?
+            .ok_or("the browser blocked the Guide tab")?;
+        // Another site's address is unreadable, which also means the Guide is gone.
+        let already_there = tab.location().href().is_ok_and(|href| {
+            let page = |url: &str| url.split(['#', '?']).next().unwrap_or(url).to_owned();
+            target.search().is_empty() && page(&href) == page(&target.href())
+        });
+        if !already_there {
+            tab.location().set_href(&target.href())?;
+        }
+        tab.focus()
+    };
+    open().is_ok()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -350,6 +421,33 @@ mod tests {
         ] {
             assert!(exact_path(path).is_err(), "{path}");
         }
+    }
+
+    #[test]
+    fn lesson_paths_stay_inside_the_guide() {
+        for path in ["", "cpu/", "cpu/breakpoints-and-memory/#run-2"] {
+            let lesson = LessonPath::parse(path).expect("lesson");
+            assert_eq!(lesson.as_str(), path);
+        }
+        for path in [
+            "/cpu/",
+            "../ide/",
+            "cpu/../../x/",
+            "cpu",
+            "//evil.example/",
+            "https://evil.example/",
+            "javascript:alert(1)",
+            "cpu/?x=1",
+            "cpu/#a#b",
+        ] {
+            assert_eq!(LessonPath::parse(path), None, "{path}");
+        }
+        assert!(LessonPath::parse(&"a".repeat(300)).is_none());
+        let file = VPath::parse("programs/lessons/01_sum/sum.s").expect("path");
+        assert_eq!(
+            LessonPath::for_file(&file).as_str(),
+            "?file=programs%2Flessons%2F01_sum%2Fsum.s"
+        );
     }
 
     #[test]

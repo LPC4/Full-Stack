@@ -412,6 +412,14 @@ impl SystemBus {
         }
     }
 
+    /// A little-endian value of `size` bytes, `None` if any byte is unavailable.
+    pub(crate) fn debug_value(&self, a: u64, size: u8) -> Option<u64> {
+        (0..size).try_fold(0, |value, i| {
+            let byte = self.debug_byte(a.checked_add(u64::from(i))?)?;
+            Some(value | (u64::from(byte) << (8 * i)))
+        })
+    }
+
     /// Borrow the framebuffer's pixel buffer for display.
     pub fn peek_framebuffer(&self) -> &[u8] {
         self.framebuffer.pixels()

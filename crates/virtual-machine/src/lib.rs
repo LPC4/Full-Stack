@@ -39,7 +39,7 @@ pub mod virtual_machine;
 
 pub use cpu::{
     CsrWrite, MemoryWrite, PrivilegeTransition, RETIRE_EVENT_VERSION, RegisterWrite, RetireEvent,
-    TrapRecord, TrapStage,
+    StoreTrace, TrapRecord, TrapStage,
 };
 pub use virtual_machine::{
     ArchitecturalState, FunctionalMachine, FunctionalStepOutcome, RunOutcome, RunResult,

@@ -19,7 +19,7 @@ pub use pipeline::{CpuPipelineFeed, Pipeline, PipelineStats, StageEntry, TickOut
 pub use registers::PrivilegeMode;
 pub use retirement::{
     CsrWrite, MemoryWrite, PrivilegeTransition, RETIRE_EVENT_VERSION, RegisterWrite, RetireEvent,
-    TrapRecord, TrapStage,
+    StoreTrace, TrapRecord, TrapStage,
 };
 
 use crate::bus::SystemBus;
@@ -50,6 +50,18 @@ impl Cpu {
 
     pub fn last_cycle(&self) -> &CpuPipelineFeed {
         &self.pipeline.last_cycle
+    }
+
+    pub fn set_store_tracing(&mut self, on: bool) {
+        self.pipeline.set_store_tracing(on);
+    }
+
+    pub fn retired_store(&self) -> Option<StoreTrace> {
+        self.pipeline.retired_store()
+    }
+
+    pub fn unretired_store(&self) -> Option<StoreTrace> {
+        self.pipeline.unretired_store()
     }
 
     pub fn stats(&self) -> &PipelineStats {

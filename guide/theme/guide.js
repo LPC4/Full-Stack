@@ -668,6 +668,32 @@
       });
   }
 
+  // `?file=` asks for the lesson about a source file; the IDE uses it when it was not
+  // opened from a lesson.
+  function openLessonForFile() {
+    var file = new URLSearchParams(window.location.search).get("file");
+    if (!file) return;
+    var guide = new URL("../", scriptUrl);
+    fetch(new URL("lessons.json", guide))
+      .then(function (response) {
+        if (!response.ok) throw new Error("The lesson index is missing");
+        return response.json();
+      })
+      .then(function (lessons) {
+        if (!Object.prototype.hasOwnProperty.call(lessons, file)) throw new Error("No lesson");
+        window.location.replace(new URL(lessons[file], guide).href);
+      })
+      .catch(function () {
+        var content = document.getElementById("content");
+        if (!content) return;
+        var note = document.createElement("p");
+        note.setAttribute("role", "status");
+        note.textContent = "No lesson covers " + file + ". This is the start of the Guide.";
+        content.prepend(note);
+      });
+  }
+  openLessonForFile();
+
   // Named tabs let the header return to the IDE that is already open, session intact.
   window.name = "full-stack-guide";
 

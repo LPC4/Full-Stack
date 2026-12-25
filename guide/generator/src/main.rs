@@ -287,12 +287,14 @@ fn run() -> Result<(), String> {
             check_figure(name, &figures, &mut missing_figures);
         }
     }
+    let mut lessons = std::collections::BTreeMap::new();
     for (index, current) in pages.iter().enumerate() {
         let chapter_map = render::chapter_map(&chapters, current);
         let context = render::Context {
             chapter_map: chapter_map.as_deref(),
             path_to_guide_root: &current.route.path_to_guide_root(),
             path_to_site_root: &current.route.path_to_site_root(),
+            page: &lesson_path(&current.route.slug()),
             figures: &figures,
             repository: &catalog,
             repository_url: config.repo_url.as_deref(),
@@ -300,6 +302,9 @@ fn run() -> Result<(), String> {
         let rendered = render::render(&current.body, &context)
             .map_err(|e| format!("{}: {e}", current.route.canonical_url()))?;
         let html = page::build(&config, &pages, index, &rendered);
+        for link in rendered.ide_links {
+            lessons.entry(link.file).or_insert(link.lesson);
+        }
 
         let target = guide_out.join(current.route.output_path());
         if let Some(parent) = target.parent() {
@@ -312,6 +317,7 @@ fn run() -> Result<(), String> {
         collect_missing_figures(&current.body, &figures, &mut missing_figures);
     }
 
+    write_lesson_index(&guide_out, &lessons)?;
     let theme = publish_theme(root, &guide_out.join("theme"))?;
     // Absent when wasm-pack is unavailable or the sandbox was skipped, which is fine.
     let sandbox_files = copy_dir(&root.join("wasm/pkg"), &guide_out.join("sandbox"))
@@ -353,6 +359,26 @@ fn run() -> Result<(), String> {
         serve::serve(&output, args.port)?;
     }
     Ok(())
+}
+
+// guide.js reads this to turn `guide/?file=` into the lesson that opens the file.
+fn write_lesson_index(
+    guide_out: &Path,
+    lessons: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    let index = serde_json::to_string(lessons)
+        .map_err(|e| format!("cannot encode the lesson index: {e}"))?;
+    std::fs::write(guide_out.join("lessons.json"), index)
+        .map_err(|e| format!("cannot write lessons.json: {e}"))
+}
+
+// A page's address below the Guide root; the root itself is empty.
+fn lesson_path(slug: &str) -> String {
+    if slug.is_empty() {
+        String::new()
+    } else {
+        format!("{slug}/")
+    }
 }
 
 // A broken figure reference should fail the build, not ship a broken image.

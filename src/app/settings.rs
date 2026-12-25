@@ -133,6 +133,25 @@ impl FullStackApp {
         ui.spacing_mut().item_spacing.y = spacing;
         let mut s = self.settings.clone();
         let defaults = AppSettings::default();
+        let mut nav = std::mem::take(&mut self.settings_section);
+        let page = ui.available_rect_before_wrap();
+        if page.width() >= SETTINGS_MAX_WIDTH + 2.0 * (SECTION_LIST_WIDTH + SETTINGS_INSET_X) {
+            let list = egui::Rect::from_min_size(
+                page.min + egui::vec2(metrics::PANEL_INSET_X, SECTION_TOP_GAP),
+                egui::vec2(SECTION_LIST_WIDTH, page.height() - SECTION_TOP_GAP),
+            );
+            let mut side = ui.new_child(egui::UiBuilder::new().max_rect(list));
+            nav.links(&mut side);
+        } else {
+            ui.add_space(metrics::PANEL_HEADER_PAD_Y);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(metrics::PANEL_INSET_X);
+                nav.links(ui);
+            });
+            ui.add_space(metrics::PANEL_HEADER_PAD_BOTTOM);
+            chrome::hairline_soft(ui);
+        }
+        nav.current = SECTIONS[0];
         egui::ScrollArea::vertical()
             .id_salt("settings_scroll")
             .auto_shrink([false, false])
@@ -144,7 +163,7 @@ impl FullStackApp {
                     ui.add_space(inset);
                     ui.vertical(|ui| {
                         ui.set_max_width(column.max(0.0));
-                        if section_title(ui, "Appearance") {
+                        if section_title(ui, &mut nav, "Appearance") {
                             s.ui_zoom = defaults.ui_zoom;
                             s.editor_font_size = defaults.editor_font_size;
                             s.current_line_highlight = defaults.current_line_highlight;
@@ -163,7 +182,7 @@ impl FullStackApp {
                             &mut s.current_line_highlight,
                         );
 
-                        if section_title(ui, "Editor") {
+                        if section_title(ui, &mut nav, "Editor") {
                             s.check_on_save = defaults.check_on_save;
                             s.check_on_idle = defaults.check_on_idle;
                             s.save_all_before_run = defaults.save_all_before_run;
@@ -193,7 +212,7 @@ impl FullStackApp {
                             &mut s.confirm_discard_on_close,
                         );
 
-                        if section_title(ui, "Terminal") {
+                        if section_title(ui, &mut nav, "Terminal") {
                             s.open_terminal_on_run = defaults.open_terminal_on_run;
                             s.focus_machine_console_on_run = defaults.focus_machine_console_on_run;
                         }
@@ -210,7 +229,7 @@ impl FullStackApp {
                             &mut s.focus_machine_console_on_run,
                         );
 
-                        if section_title(ui, "Machine") {
+                        if section_title(ui, &mut nav, "Machine") {
                             s.default_steps_per_frame = defaults.default_steps_per_frame;
                             s.frame_budget_ms = defaults.frame_budget_ms;
                             s.restart_reuses_build = defaults.restart_reuses_build;
@@ -249,7 +268,7 @@ impl FullStackApp {
 
                         // Reopening a folder is native-only; wasm keeps the bundle.
                         if !cfg!(target_arch = "wasm32") {
-                            if section_title(ui, "Startup") {
+                            if section_title(ui, &mut nav, "Startup") {
                                 s.reopen_last_workspace = defaults.reopen_last_workspace;
                             }
                             let hint = match &s.last_workspace {
@@ -264,14 +283,17 @@ impl FullStackApp {
                             );
                         }
 
-                        section_reference(ui, "Shortcuts");
+                        section_reference(ui, &mut nav, "Shortcuts");
                         for (keys, desc) in SHORTCUTS {
                             shortcut_row(ui, keys, desc);
                         }
                         ui.add_space(metrics::SECTION_GAP);
+                        // Room for the last section to reach the top of the page.
+                        ui.add_space(ui.clip_rect().height() * 0.6);
                     });
                 });
             });
+        self.settings_section = nav;
 
         if s != self.settings {
             let appearance_changed = s.ui_zoom != self.settings.ui_zoom
@@ -280,6 +302,79 @@ impl FullStackApp {
             if appearance_changed {
                 self.settings.apply(ui.ctx());
             }
+        }
+    }
+}
+
+impl FullStackApp {
+    // Closing Settings hands the keyboard back to whatever it covered.
+    pub(super) fn track_settings_focus(
+        &mut self,
+        ctx: &egui::Context,
+        were_open: bool,
+        focused: Option<egui::Id>,
+    ) {
+        if self.settings_open && !were_open {
+            self.settings_return = focused;
+        } else if !self.settings_open
+            && were_open
+            && let Some(id) = self.settings_return.take()
+        {
+            ctx.memory_mut(|memory| memory.request_focus(id));
+        }
+    }
+}
+
+const SECTIONS: &[&str] = &[
+    "Appearance",
+    "Editor",
+    "Terminal",
+    "Machine",
+    #[cfg(not(target_arch = "wasm32"))]
+    "Startup",
+    "Shortcuts",
+];
+const SECTION_LIST_WIDTH: f32 = 120.0;
+
+#[derive(Default)]
+pub(crate) struct SectionNav {
+    // The section at the top of the page, as of the last frame.
+    current: &'static str,
+    target: Option<&'static str>,
+}
+
+impl SectionNav {
+    fn links(&mut self, ui: &mut egui::Ui) {
+        for &section in SECTIONS {
+            let current = self.current == section;
+            let color = if current {
+                theme::TEXT_STRONG
+            } else {
+                theme::TEXT_DIM
+            };
+            let link = ui.selectable_label(current, theme::ui(section, color));
+            link.widget_info(|| {
+                let name = format!("{section} settings");
+                egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, current, name)
+            });
+            if link.clicked() {
+                self.target = Some(section);
+            }
+        }
+    }
+
+    // Called where a heading is about to be laid out.
+    fn heading(&mut self, ui: &egui::Ui, title: &'static str) {
+        if self.target == Some(title) {
+            self.target = None;
+            ui.scroll_to_cursor_animation(
+                Some(egui::Align::TOP),
+                egui::style::ScrollAnimation::none(),
+            );
+            self.current = title;
+            ui.ctx().request_repaint();
+        } else if ui.cursor().top() <= ui.clip_rect().top() + SECTION_TOP_GAP {
+            self.current = title;
         }
     }
 }
@@ -295,6 +390,7 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+F5", "Restart the session"),
     ("F6", "Pause"),
     ("F9", "Toggle a breakpoint on the caret line"),
+    ("[ and ]", "Previous and next inspected location"),
     ("F10", "Step (line/instruction/cycle per the dock unit)"),
     ("F11", "Step into"),
     ("Shift+F11", "Step out"),
@@ -314,7 +410,8 @@ fn section_heading(title: &str) -> egui::RichText {
         .color(theme::TEXT_STRONG)
 }
 
-fn section_reference(ui: &mut egui::Ui, title: &str) {
+fn section_reference(ui: &mut egui::Ui, nav: &mut SectionNav, title: &'static str) {
+    nav.heading(ui, title);
     ui.add_space(SECTION_TOP_GAP);
     ui.label(section_heading(title));
     ui.add_space(metrics::SECTION_GAP - 2.0);
@@ -331,7 +428,8 @@ fn shortcut_row(ui: &mut egui::Ui, keys: &str, desc: &str) {
     });
 }
 
-fn section_title(ui: &mut egui::Ui, title: &str) -> bool {
+fn section_title(ui: &mut egui::Ui, nav: &mut SectionNav, title: &'static str) -> bool {
+    nav.heading(ui, title);
     ui.add_space(SECTION_TOP_GAP);
     let mut reset = false;
     ui.horizontal(|ui| {

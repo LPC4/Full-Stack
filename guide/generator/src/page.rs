@@ -95,7 +95,7 @@ fn outline(rendered: &Rendered) -> String {
 }
 
 const NO_SCRIPT: &str = r#"<noscript><style>
-.menu-toggle, .theme-toggle { display: none; }
+.menu-toggle, .theme-toggle, .sandbox .sandbox-bar button { display: none; }
 @media screen and (max-width: 900px) {
   body .body { display: block; }
   body .body .sidebar { position: static; transform: none; visibility: visible; width: auto; max-height: 35vh; }

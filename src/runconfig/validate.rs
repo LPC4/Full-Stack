@@ -10,45 +10,70 @@ pub enum RunConfigSeverity {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RunConfigDiagnostic {
     pub severity: RunConfigSeverity,
+    pub field: RunConfigField,
     pub message: String,
+}
+
+/// The part of a run config a diagnostic is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunConfigField {
+    Name,
+    Build,
+    Mounts,
 }
 
 pub fn validate_config(config: &RunConfig, fs: &dyn WorkspaceFs) -> Vec<RunConfigDiagnostic> {
     let mut diagnostics = Vec::new();
     if config.name.trim().is_empty() {
-        diagnostics.push(error("run config name is required"));
+        diagnostics.push(error(RunConfigField::Name, "run config name is required"));
     }
     match &config.build {
         BuildRef::Manifest(path) => match fs.metadata(path) {
             Ok(meta) if meta.kind != EntryKind::File => {
-                diagnostics.push(error("build path must point to a .build file"));
+                diagnostics.push(error(
+                    RunConfigField::Build,
+                    "build path must point to a .build file",
+                ));
             }
             Ok(_) if !path.as_str().ends_with(".build") => {
-                diagnostics.push(error("build path must end in .build"));
+                diagnostics.push(error(
+                    RunConfigField::Build,
+                    "build path must end in .build",
+                ));
             }
             Ok(_) => {}
-            Err(_) => diagnostics.push(error("build manifest does not exist")),
+            Err(_) => diagnostics.push(error(
+                RunConfigField::Build,
+                "build manifest does not exist",
+            )),
         },
         BuildRef::SourceWithDefaults { root, .. } => {
             if fs.metadata(root).is_err() {
-                diagnostics.push(error("source root does not exist"));
+                diagnostics.push(error(RunConfigField::Build, "source root does not exist"));
             }
         }
     }
     for mount in &config.fs.mounts {
         if !mount.guest.starts_with('/') {
-            diagnostics.push(error("guest mount path must be absolute"));
+            diagnostics.push(error(
+                RunConfigField::Mounts,
+                "guest mount path must be absolute",
+            ));
         }
         if fs.metadata(&mount.host).is_err() {
-            diagnostics.push(error("mount host path does not exist"));
+            diagnostics.push(error(
+                RunConfigField::Mounts,
+                "mount host path does not exist",
+            ));
         }
     }
     diagnostics
 }
 
-fn error(message: &str) -> RunConfigDiagnostic {
+fn error(field: RunConfigField, message: &str) -> RunConfigDiagnostic {
     RunConfigDiagnostic {
         severity: RunConfigSeverity::Error,
+        field,
         message: message.to_owned(),
     }
 }
@@ -79,6 +104,7 @@ mod tests {
 
         let diagnostics = validate_config(&config, &fs);
         assert_eq!(diagnostics[0].message, "build manifest does not exist");
+        assert_eq!(diagnostics[0].field, RunConfigField::Build);
     }
 
     #[test]

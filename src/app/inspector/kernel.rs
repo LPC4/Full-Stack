@@ -2,7 +2,7 @@
 //! process table, the guest filesystem tree, and the syscall trace ring.
 
 use super::FullStackApp;
-use super::widgets::{capture_due, human_size, kv_line, mono_row};
+use super::widgets::{capture_due, human_size, kv_line, link_row, mono_row};
 use crate::app::{LaunchMode, chrome, metrics};
 use crate::ui::theme;
 use eframe::egui;
@@ -196,7 +196,20 @@ impl FullStackApp {
             } else {
                 theme::TEXT_FAINT
             };
-            mono_row(ui, &text, color);
+            if word.mapped && self.launch_mode == LaunchMode::Debug {
+                if link_row(ui, &text, color)
+                    .on_hover_text("Show in Memory")
+                    .clicked()
+                {
+                    reveal = Some(ProcessTarget::Stack {
+                        pid: process.pid,
+                        root: process.page_root,
+                        sp: word.va,
+                    });
+                }
+            } else {
+                mono_row(ui, &text, color);
+            }
         }
         ui.add_space(metrics::SECTION_GAP);
         reveal

@@ -106,6 +106,17 @@ impl FullStackApp {
         }));
     }
 
+    // The lesson the reader came from, else the one about the open lesson file.
+    pub(super) fn lesson_to_return_to(&self) -> Option<crate::web_reference::LessonPath> {
+        if self.lesson.is_some() {
+            return self.lesson.clone();
+        }
+        let path = self.active_path()?;
+        let bundled = full_stack::workspace::is_lesson_source(path.as_str());
+        let file = VPath::parse(&format!("programs/lessons/{path}")).ok()?;
+        bundled.then(|| crate::web_reference::LessonPath::for_file(&file))
+    }
+
     pub(super) fn active_path(&self) -> Option<VPath> {
         self.workspace
             .active_document()

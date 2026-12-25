@@ -1,7 +1,7 @@
 use super::stepping::read_word;
 use super::{
-    AssembledOutput, DecodedInsn, FsSymbols, LiveMachine, MachineState, OsSymbols,
-    RegisterSnapshot, VirtualMachine, VmExecutionResult, decoder,
+    AssembledOutput, DecodedInsn, FsSymbols, LiveMachine, MachineState, MemoryAccess, OsSymbols,
+    PauseReason, RegisterSnapshot, StepEffect, VirtualMachine, VmExecutionResult, decoder,
 };
 
 impl LiveMachine {
@@ -30,7 +30,18 @@ impl LiveMachine {
     /// Read guest memory through the MMU at the current translation context.
     /// Unmapped pages come back zero-filled.
     pub fn read_virtual(&self, addr: u64, len: usize) -> Vec<u8> {
-        self.vm.peek_bytes_virtual(addr, len)
+        let mut bytes = self.vm.peek_bytes_virtual(addr, len);
+        if let Some(store) = self.vm.unretired_store()
+            && let Some(previous) = store.previous
+        {
+            for i in 0..u64::from(store.write.size) {
+                let offset = (store.virtual_address + i).wrapping_sub(addr) as usize;
+                if let Some(byte) = bytes.get_mut(offset) {
+                    *byte = (previous >> (8 * i)) as u8;
+                }
+            }
+        }
+        bytes
     }
 
     /// Read guest-physical memory, bypassing translation.
@@ -48,9 +59,58 @@ impl LiveMachine {
         self.vm.debug_translate_sv39(root_pa, vaddr)
     }
 
-    /// Read a physical byte without device side effects, if available.
+    /// Read a physical byte without device side effects, if available. While stores
+    /// are traced, one that has not retired yet is not visible.
     pub fn peek_physical_byte(&self, pa: u64) -> Option<u8> {
+        if let Some(store) = self.vm.unretired_store()
+            && let Some(previous) = store.previous
+            && let Some(i) = pa.checked_sub(store.write.physical_address)
+            && i < u64::from(store.write.size)
+        {
+            return Some((previous >> (8 * i)) as u8);
+        }
         self.vm.peek_physical_byte(pa)
+    }
+
+    /// Record what each store replaces, so steps can report their memory writes.
+    pub fn trace_stores(&mut self) {
+        self.vm.set_store_tracing(true);
+    }
+
+    /// What the last step did, until the machine runs or rewinds.
+    pub fn step_effect(&self) -> Option<StepEffect> {
+        self.step_effect
+    }
+
+    pub fn pause_reason(&self) -> PauseReason {
+        self.pause_reason
+    }
+
+    /// The load or store at the pc, with its address computed from the current registers.
+    pub fn next_access(&self) -> Option<MemoryAccess> {
+        let regs = self.registers();
+        let word = read_word(&self.read_virtual(regs.pc, 4), 0)?;
+        let (is_store, funct3, rs1, imm) = match decoder::decode(word).ok()? {
+            DecodedInsn::Load {
+                funct3, rs1, imm, ..
+            }
+            | DecodedInsn::FLoad {
+                funct3, rs1, imm, ..
+            } => (false, funct3, rs1, imm),
+            DecodedInsn::Store {
+                funct3, rs1, imm, ..
+            }
+            | DecodedInsn::FStore {
+                funct3, rs1, imm, ..
+            } => (true, funct3, rs1, imm),
+            _ => return None,
+        };
+        Some(MemoryAccess {
+            is_store,
+            address: regs.x[rs1].wrapping_add(imm as u64),
+            // The top bit of a load's funct3 selects zero extension.
+            size: 1 << (funct3 & 3),
+        })
     }
 
     /// Registers before the last step, for delta highlighting.

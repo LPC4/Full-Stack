@@ -72,6 +72,17 @@ impl FullStackApp {
                 self.step_into_selected_live_machine();
             }
         }
+        // Plain keys: browsers claim Alt+Left and Ctrl+[ for their own history.
+        if paused && self.debugger_focused() && !ui.ctx().egui_wants_keyboard_input() {
+            for (key, back) in [
+                (egui::Key::OpenBracket, true),
+                (egui::Key::CloseBracket, false),
+            ] {
+                if ui.input(|i| i.modifiers.is_none() && i.key_pressed(key)) {
+                    self.travel(back);
+                }
+            }
+        }
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::J)) {
             self.set_terminal_visible(!self.terminal_visible());
         }

@@ -10,7 +10,7 @@ pub use engine::{
     SessionEngineError, config_source_fingerprint,
 };
 pub use jobs::{IdeJob, JobId, JobKind, JobManager, JobMessage, JobState};
-pub use live::{LiveMachine, MachineState};
+pub use live::{LiveMachine, MachineState, MemoryAccess, PauseReason, StepEffect};
 pub use shell_session::{ParsedCommand, ShellCommandRecord, ShellSession};
 pub use timeline::TimeMachine;
 pub use vm::{RegisterSnapshot, VmExecutionResult};

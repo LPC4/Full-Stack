@@ -62,8 +62,10 @@ impl FullStackApp {
                 if let Some(bp_action) = breakpoints_section(ui, live, &mut bp_entry) {
                     action = Some(bp_action);
                 }
-                if let Some(tt_action) =
-                    time_travel_section(ui, live, &mut time_scrub, &mut time_follow)
+                // The debugger gives the timeline its own pane while one is open.
+                if !(debugger_focused && self.debug_workspace.has_timeline())
+                    && let Some(tt_action) =
+                        time_travel_section(ui, live, &mut time_scrub, &mut time_follow)
                 {
                     action = Some(tt_action);
                 }
@@ -72,6 +74,30 @@ impl FullStackApp {
         self.breakpoint_entry = bp_entry;
         self.time_scrub = time_scrub;
         self.time_follow_now = time_follow;
+        if let Some(action) = action {
+            self.apply_transport(action);
+        }
+    }
+
+    pub(super) fn timeline_pane(&mut self, ui: &mut egui::Ui) {
+        let Some(live) = &self.live else {
+            chrome::centered_hint(ui, "No machine session. Press Run to start one.");
+            return;
+        };
+        let (mut scrub, mut follow) = (self.time_scrub, self.time_follow_now);
+        let mut action = None;
+        chrome::indented(ui, |ui| {
+            action = time_travel_section(ui, live, &mut scrub, &mut follow);
+            if !live.timeline.enabled() {
+                ui.label(theme::ui(
+                    "Turn this on to record the machine while it runs, then drag back to an \
+                     earlier moment.",
+                    theme::TEXT_DIM,
+                ));
+            }
+        });
+        self.time_scrub = scrub;
+        self.time_follow_now = follow;
         if let Some(action) = action {
             self.apply_transport(action);
         }
@@ -124,6 +150,7 @@ impl FullStackApp {
                     self.clear_instruction_selection();
                     self.inspector.clear_session();
                     self.memory_view = Default::default();
+                    self.debug_workspace.clear_trail();
                 }
             }
             Transport::StepN(count) => {

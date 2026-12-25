@@ -25,6 +25,16 @@ pub struct MemoryWrite {
     pub value: u64,
 }
 
+/// A store observed by the pipelined CPU while store tracing is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoreTrace {
+    pub pc: u64,
+    pub virtual_address: u64,
+    pub write: MemoryWrite,
+    /// The bytes the store replaced, `None` when the target is a device.
+    pub previous: Option<u64>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PrivilegeTransition {
     pub from: PrivilegeMode,

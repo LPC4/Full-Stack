@@ -1142,6 +1142,16 @@ PTEs and misaligned superpages yield no translation. Physical byte availability 
 separately so unavailable device bytes and holes can be distinguished from actual zeroes.
 Bulk debug reads retain zero filling for unavailable bytes.
 
+### 11.6 Store tracing
+
+`VirtualMachine::set_store_tracing` makes the memory stage record each store: its pc, virtual
+address, physical `MemoryWrite` and the bytes it replaced (`None` for a device). The record
+travels with the instruction. `retired_store` returns it once the instruction retires;
+`unretired_store` returns a store that is already in memory while its instruction is still
+waiting for writeback, so a debugger can show memory as of the architectural pc. A squashed
+instruction never reaches the memory stage and leaves no record. Tracing is off by default and
+changes neither results nor cycle counts.
+
 ## 12. Testing & Verification
 
 ### 12.1 Unit Tests

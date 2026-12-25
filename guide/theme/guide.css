@@ -483,6 +483,12 @@ pre.code.wrapped .ln {
     --current: #83c5ff;
     --accent: #ffad91;
   }
+  /* Loads the light sheets early: printing does not wait for new images. */
+  .chapter-stack::before {
+    content: "";
+    position: absolute;
+    background-image: url("../figures/stack_sheet.svg"), url("../figures/stack_sheet_active.svg");
+  }
 }
 .opener .chapter-stack {
   grid-row: 1 / 4;
@@ -864,8 +870,11 @@ pre.code.wrapped .ln {
   @page { size: A4; margin: 10mm; }
   :root, :root[data-theme] { --bg: #fff; --fg: #24292f; --heading: #24292f; --muted: #57606a;
     --code-bg: #f6f7f9; --inline-code-bg: #f6f7f9; --inline-code-fg: #24292f;
-    --quote-bg: #f6f7f9; --border: #d0d7de; --link: #0969da; --figure-bg: #fff; }
-  .topbar, .sidebar, .outline, .pagenav, .skip-link { display: none; }
+    --quote-bg: #f6f7f9; --border: #d0d7de; --link: #0969da; --figure-bg: #fff;
+    --code-border: #d0d7de; --err: #cf222e;
+    --tk-plain: #24292f; --tk-reg: #24292f; --tk-str: #1a7f37; }
+  .topbar, .sidebar, .outline, .pagenav, .skip-link,
+  .sandbox .sandbox-bar button, .sandbox-radix, .sandbox-code { display: none; }
   .content { padding: 0; }
   pre.code [class^="tk-"], .sandbox-highlight [class^="tk-"] { color: inherit; }
   .figure { width: 100%; margin: 18px 0 24px; break-inside: avoid; }

@@ -45,6 +45,9 @@ Use `repo:` links for files in the repository:
 ```
 
 Links to `.s`, `.ir`, and `.hll` files open in the IDE. Other repository files open on GitHub.
+IDE links also carry the page and nearest heading in `from`, which is how the IDE's
+`Return to lesson` button finds its way back. The build writes `guide/lessons.json`, the first
+lesson that links each file, and `guide/?file=<repository path>` redirects through it.
 Inline code labels in repository links wrap long paths to fit narrow screens.
 The build rejects missing files, invalid paths, and invalid line fragments.
 

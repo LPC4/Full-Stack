@@ -87,8 +87,22 @@ pub(super) fn kv_line(ui: &mut egui::Ui, key: &str, value: &str) {
 }
 
 pub(super) fn mono_row(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+    row(ui, text, color, Sense::hover());
+}
+
+pub(super) fn link_row(ui: &mut egui::Ui, text: &str, color: egui::Color32) -> egui::Response {
+    let resp = row(ui, text, color, Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn row(ui: &mut egui::Ui, text: &str, color: egui::Color32, sense: Sense) -> egui::Response {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, metrics::ROW_HEIGHT), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, metrics::ROW_HEIGHT), sense);
+    if resp.hovered() && sense.senses_click() {
+        ui.painter_at(rect)
+            .rect_filled(rect, 0.0, theme::SURFACE_ALT);
+    }
     ui.painter_at(rect).text(
         pos2(rect.left() + metrics::PANEL_INSET_X, rect.center().y),
         Align2::LEFT_CENTER,
@@ -96,6 +110,7 @@ pub(super) fn mono_row(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
         FontId::monospace(metrics::STATUS_TEXT_SIZE),
         color,
     );
+    resp
 }
 
 pub(super) fn human_size(bytes: u64) -> String {

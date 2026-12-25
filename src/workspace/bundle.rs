@@ -64,6 +64,14 @@ pub fn populate_lessons_workspace(fs: &mut dyn WorkspaceFs) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether a path in the lessons workspace is one of the bundled lesson programs.
+pub fn is_lesson_source(path: &str) -> bool {
+    (path.ends_with(".s") || path.ends_with(".hll"))
+        && crate::userspace::SOURCE_FILES
+            .iter()
+            .any(|(bundled, _)| bundled.strip_prefix("programs/lessons/") == Some(path))
+}
+
 // Titles are not listed here; they come from each manifest's `title` field.
 const LESSONS: [(&str, &str, bool); 18] = [
     ("01_sum/sum.build", "loop", false),

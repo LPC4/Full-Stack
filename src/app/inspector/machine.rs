@@ -5,11 +5,12 @@ use super::FullStackApp;
 use super::widgets::{
     cache_bytes, capture_due, code_row, percent, rate_str, section_label, stat_row,
 };
-use crate::app::{LaunchMode, chrome, metrics};
+use crate::app::{LaunchMode, chrome, debug_view::disasm_text, metrics};
 use crate::ui::theme;
 use eframe::egui;
 use egui::{Align2, FontId, Sense, pos2, vec2};
 use full_stack::session::{MachineState, RegisterSnapshot};
+use virtual_machine::cpu::decoder;
 use virtual_machine::cpu::pipeline::StageEntry;
 use virtual_machine::memory::cache::CacheSnapshot;
 
@@ -130,11 +131,13 @@ impl FullStackApp {
                 .as_ref()
                 .is_some_and(|live| live.state == MachineState::Paused);
         if linked {
-            ui.horizontal(|ui| {
-                ui.set_height(metrics::SEGMENT_HEIGHT);
-                ui.add_space(metrics::PANEL_INSET_X);
-                self.step_changes(ui, &regs, prev.as_ref());
-            });
+            for row in [Self::step_changes, Self::next_instruction] {
+                ui.horizontal(|ui| {
+                    ui.set_height(metrics::SEGMENT_HEIGHT);
+                    ui.add_space(metrics::PANEL_INSET_X);
+                    row(self, ui, &regs, prev.as_ref());
+                });
+            }
         }
         let fixed = 2.0 * metrics::SECTION_GAP + metrics::HAIRLINE_SIZE;
         let rows = ((ui.available_height() - fixed) / metrics::ROW_HEIGHT).floor();
@@ -191,25 +194,43 @@ impl FullStackApp {
             ui.label(theme::ui(hint, theme::TEXT_DIM));
             return;
         };
-        ui.label(theme::label("Last step"));
-        let changes: Vec<_> = (0..regs.x.len())
+        let effect = self.live.as_ref().and_then(|live| live.step_effect());
+        let interval = match effect.map(|effect| effect.retired) {
+            Some(0) => "No instruction retired".to_owned(),
+            Some(count) if count > 1 => format!("Last {count} instructions"),
+            _ => "Last step".to_owned(),
+        };
+        ui.label(theme::label(&interval));
+        let mut changes: Vec<_> = (0..regs.x.len())
             .filter(|&i| prev.x[i] != regs.x[i])
             .map(|i| {
                 let name = RegisterSnapshot::ABI_NAMES[i];
                 (
-                    i,
+                    StepChange::Register(i),
                     format!("{name}  {:#x} \u{2192} {:#x}", prev.x[i], regs.x[i]),
                 )
             })
             .collect();
+        if let Some(store) = effect.and_then(|effect| effect.store) {
+            let previous = store
+                .previous
+                .map_or_else(|| "device".to_owned(), |value| format!("{value:#x}"));
+            changes.push((
+                StepChange::Memory(store.virtual_address),
+                format!(
+                    "[{:#x}]  {previous} \u{2192} {:#x}",
+                    store.virtual_address, store.write.value
+                ),
+            ));
+        }
         if changes.is_empty() {
-            ui.label(theme::ui("No register changes", theme::TEXT_DIM));
+            ui.label(theme::ui("No registers or memory changed", theme::TEXT_DIM));
         }
         let right = ui.max_rect().right() - metrics::PANEL_INSET_X;
         let char_w = ui.fonts_mut(|f| f.glyph_width(&theme::ui_font(), '0'));
         let padding = 2.0 * ui.spacing().button_padding.x;
         let more = 4.0 * char_w + ui.spacing().item_spacing.x;
-        for (shown, (index, text)) in changes.iter().enumerate() {
+        for (shown, (change, text)) in changes.iter().enumerate() {
             let rest = changes.len() - shown;
             let width = text.chars().count() as f32 * char_w + padding;
             let reserve = if rest > 1 { more } else { 0.0 };
@@ -220,8 +241,49 @@ impl FullStackApp {
                 break;
             }
             if ui.button(theme::ui(text, theme::ELECTRIC)).clicked() {
-                self.memory_view.follow_register(*index, regs.x[*index]);
+                match *change {
+                    StepChange::Register(i) => self.memory_view.follow_register(i, regs.x[i]),
+                    StepChange::Memory(address) => self.memory_view.reveal_virtual(address),
+                }
             }
+        }
+    }
+
+    // A preview from the current registers: the instruction has not run yet.
+    fn next_instruction(
+        &mut self,
+        ui: &mut egui::Ui,
+        regs: &RegisterSnapshot,
+        _prev: Option<&RegisterSnapshot>,
+    ) {
+        let Some(live) = self
+            .live
+            .as_ref()
+            .filter(|live| live.state == MachineState::Paused)
+        else {
+            ui.label(theme::label("Pause to see the next instruction"));
+            return;
+        };
+        ui.label(theme::label("Next"));
+        let word = live.read_virtual(regs.pc, 4);
+        let word = u32::from_le_bytes(word.try_into().unwrap_or_default());
+        let text = decoder::decode(word).map_or_else(
+            |_| format!(".word {word:#010x}"),
+            |insn| {
+                let text = disasm_text(&insn, regs.pc, None);
+                text.split_whitespace().collect::<Vec<_>>().join(" ")
+            },
+        );
+        ui.label(theme::mono(text, metrics::LABEL_TEXT_SIZE, theme::TEXT));
+        let Some(access) = live.next_access() else {
+            return;
+        };
+        let verb = if access.is_store { "writes" } else { "reads" };
+        let unit = if access.size == 1 { "byte" } else { "bytes" };
+        let label = format!("{verb} {} {unit} at {:#x}", access.size, access.address);
+        let button = egui::Button::new(theme::ui(label, theme::TEXT)).truncate();
+        if ui.add(button).on_hover_text("Show in Memory").clicked() {
+            self.memory_view.reveal_virtual(access.address);
         }
     }
 
@@ -395,6 +457,11 @@ impl FullStackApp {
             }
         }
     }
+}
+
+enum StepChange {
+    Register(usize),
+    Memory(u64),
 }
 
 const STACK_FRAMES_MAX: usize = 12;

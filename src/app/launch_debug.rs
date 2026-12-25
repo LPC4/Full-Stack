@@ -227,6 +227,9 @@ impl FullStackApp {
                 if !config.run.autorun.is_empty() {
                     live.push_uart_line(&config.run.autorun);
                 }
+                if debug {
+                    live.trace_stores();
+                }
                 self.live = Some(live);
                 self.session_tab_label = Some(tab_label);
                 if debug {
@@ -272,6 +275,9 @@ impl FullStackApp {
             Ok(mut live) => {
                 if let Some(config) = build.latency {
                     live.set_memory_latency_config(config);
+                }
+                if debug {
+                    live.trace_stores();
                 }
                 self.live = Some(live);
                 self.session_tab_label = Some(tab_label);
@@ -518,6 +524,7 @@ impl FullStackApp {
         self.inspector.clear_session();
         self.code_follow = None;
         self.clear_instruction_selection();
+        self.debug_workspace.clear_trail();
     }
 
     pub(super) fn machine_alive(&self) -> bool {

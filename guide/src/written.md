@@ -304,6 +304,7 @@ have to inspect the registers. This can be done through the IDE:
 4. Click `Debug`: the machine starts paused on the very first instruction.
 5. Look at `Registers` on the right. Find `t0` and watch it as the loop runs.
 6. Step through the program with the step controls.
+   `Return to lesson` in the header brings you back here, and the session stays paused.
 7. When the loop falls through to `done` (one of those extra lines), `t0` reads `37`. The debugger shows registers in hexadecimal, and
    0x37 is 55 in decimal.
 
@@ -384,7 +385,8 @@ extended to four elements (10, 20, 30 and 40) and a summing loop.
 
 Click in the gutter next to `ld t3, 0(t1)` on line 18. The dot marks a *breakpoint*.
 Press Resume (F5). The machine pauses just before the load, so we can see where the
-first element comes from.
+first element comes from. `Next`, above the registers, shows the instruction that's about to
+run. For a load or store, it also works out the address for you.
 
 1. Click `t1` in Registers. Memory follows that register and highlights the exact byte
    at its address. Look for the bright blue byte. The next seven bytes have a lighter highlight.
@@ -408,6 +410,10 @@ the cross at the end of its row.
 You can also enter a label with an offset like `done+0x8`. Ctrl+click a source gutter
 or disassembly row to run there once. The step unit menu in the toolbar lets you
 step several lines, instructions or cycles at once. On smaller screens, open `Step`.
+
+Clicked your way somewhere and want to go back? The arrows in the debugger toolbar step through
+the places you've looked at, and so do `[` and `]`. In `Stack`, click a slot to see its bytes in
+Memory. When a step stores something, `Last step` shows the address with the old and new value.
 
 Click any byte in Memory and use the arrow keys to move by byte or row.
 The `u64 LE` line reads eight bytes

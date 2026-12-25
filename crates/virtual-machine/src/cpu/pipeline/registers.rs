@@ -6,6 +6,7 @@
 use crate::cpu::decoder::DecodedInsn;
 use crate::cpu::pipeline::execute::ExecResult;
 use crate::cpu::pipeline::memory::MemResult;
+use crate::cpu::retirement::StoreTrace;
 
 #[derive(Clone, Debug)]
 pub struct IFIDReg {
@@ -66,4 +67,6 @@ pub struct MEMWBReg {
     /// Final value to write back and forward.
     pub fwd_val: u64,
     pub mem_result: MemResult,
+    /// Set only while store tracing is on.
+    pub store: Option<StoreTrace>,
 }

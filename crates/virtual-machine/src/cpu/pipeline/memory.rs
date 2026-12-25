@@ -227,6 +227,16 @@ pub(crate) fn memory_stage_with_trace(
     }
 }
 
+/// The virtual address and byte count an instruction may store to.
+pub(crate) fn store_target(result: &ExecResult) -> Option<(u64, u8)> {
+    match *result {
+        ExecResult::Store { addr, funct3, .. }
+        | ExecResult::FStore { addr, funct3, .. }
+        | ExecResult::Atomic { addr, funct3, .. } => Some((addr, 1 << funct3)),
+        _ => None,
+    }
+}
+
 fn memory_write(physical_address: u64, value: u64, funct3: u8) -> MemoryWrite {
     let size = 1u8 << funct3;
     let value = match size {

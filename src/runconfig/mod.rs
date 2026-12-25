@@ -8,4 +8,6 @@ pub use config::{
 };
 pub use discover::{discover_build_manifests, run_config_from_manifest};
 pub use store::{RunConfigParseError, RunConfigStore};
-pub use validate::{RunConfigDiagnostic, RunConfigSeverity, name_conflicts, validate_config};
+pub use validate::{
+    RunConfigDiagnostic, RunConfigField, RunConfigSeverity, name_conflicts, validate_config,
+};
