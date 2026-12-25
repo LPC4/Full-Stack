@@ -245,7 +245,7 @@ impl AssemblyEmitter {
     pub fn emit_xor(&mut self, rd: Reg, rs1: Reg, rs2: Reg) {
         self.emit_inst(RealInstruction::Xor(Xor::new(rd, rs1, rs2)));
     }
-    fn emit_xori(&mut self, rd: Reg, rs1: Reg, imm: i32) {
+    pub fn emit_xori(&mut self, rd: Reg, rs1: Reg, imm: i32) {
         self.emit_inst(RealInstruction::Xori(Xori::new(rd, rs1, imm)));
     }
     fn emit_sltiu(&mut self, rd: Reg, rs1: Reg, imm: i32) {

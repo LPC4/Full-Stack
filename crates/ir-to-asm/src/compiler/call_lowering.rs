@@ -38,7 +38,9 @@ impl CompilerRv64 {
                 .emit_comment("Using sret convention for large aggregate return");
         }
 
-        let aligned_bytes = self.lower_call_args(dest, args, needs_sret, ctx);
+        let params = self.function_param_types.get(function).cloned();
+        let params = params.unwrap_or_default();
+        let aligned_bytes = self.lower_call_args(dest, &params, args, needs_sret, ctx);
         if aligned_bytes > 0 {
             self.emitter.emit_add_imm(SP, SP, -aligned_bytes);
         }
@@ -81,7 +83,11 @@ impl CompilerRv64 {
                 .emit_comment("Using sret convention for large aggregate return");
         }
 
-        let aligned_bytes = self.lower_call_args(dest, args, needs_sret, ctx);
+        let params: &[IrType] = match callee_ty {
+            IrType::FunctionPointer { params, .. } => params,
+            _ => &[],
+        };
+        let aligned_bytes = self.lower_call_args(dest, params, args, needs_sret, ctx);
 
         let callee_reg = self.load_value_to_temp(callee, ctx);
         if aligned_bytes > 0 {
@@ -100,6 +106,7 @@ impl CompilerRv64 {
     fn lower_call_args(
         &mut self,
         dest: &Option<hll_ir::IrRegister>,
+        params: &[IrType],
         args: &[IrValue],
         needs_sret: bool,
         ctx: &mut FunctionContext,
@@ -141,8 +148,8 @@ impl CompilerRv64 {
 
         // Store overflow values below sp before moving sp, because aggregate
         // source slots are addressed relative to the caller's current frame.
-        for arg in args {
-            let ty = self.resolve_ir_type(&self.resolve_value_type(arg, ctx));
+        for (index, arg) in args.iter().enumerate() {
+            let ty = self.typed_operand(arg, params.get(index), ctx);
             let is_aggregate = matches!(
                 &ty,
                 IrType::Aggregate(_) | IrType::Array { .. } | IrType::Slice(_)

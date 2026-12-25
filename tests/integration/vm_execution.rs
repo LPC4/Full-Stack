@@ -2852,3 +2852,55 @@ fn ir_trap_not_taken_returns_normally() {
         "untaken trap arm must not fire; got {outcome:?}"
     );
 }
+
+#[test]
+fn float_inequality_is_false_for_equal_values_and_true_for_nan() {
+    let (_, outcome, uart) = run_hll(
+        r#"
+        differ: (a: f64, b: f64) -> i32 {
+            if a != b { return 1 }
+            return 0
+        }
+        differ32: (a: f32, b: f32) -> i32 {
+            if a != b { return 1 }
+            return 0
+        }
+        main: () -> i32 {
+            zero: f64 = 0.0
+            nan: f64 = zero / zero
+            r: i32 = 0
+            if differ(1.5, 1.5) != 0 { r = r + 1 }
+            if differ(1.5, 2.5) != 1 { r = r + 2 }
+            if differ(nan, nan) != 1 { r = r + 4 }
+            if differ32(1.5, 1.5) != 0 { r = r + 8 }
+            if differ32(1.5, 2.5) != 1 { r = r + 16 }
+            return r
+        }
+        "#,
+    );
+    assert_eq!(outcome, RunOutcome::Halted(0), "uart: {uart}");
+}
+
+#[test]
+fn f32_literals_keep_their_width_through_calls_and_returns() {
+    let (_, outcome, uart) = run_hll(
+        r#"
+        same: (a: f32) -> f32 { return a }
+        half: () -> f32 { return 0.5 }
+        late: (a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32, x: f32) -> f32 {
+            return x
+        }
+        main: () -> i32 {
+            call: (f32) -> f32 = same
+            r: i32 = 0
+            if same(2.5) != 2.5 { r = r + 1 }
+            if half() != 0.5 { r = r + 2 }
+            if late(1, 2, 3, 4, 5, 6, 7, 8, 2.5) != 2.5 { r = r + 4 }
+            if call(2.5) != 2.5 { r = r + 8 }
+            if 1.5 < 2.5 { return r }
+            return r + 16
+        }
+        "#,
+    );
+    assert_eq!(outcome, RunOutcome::Halted(0), "uart: {uart}");
+}

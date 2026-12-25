@@ -97,6 +97,7 @@ pub struct CompilerRv64 {
     data: DataSection,
     type_aliases: HashMap<String, IrType>,
     function_return_types: HashMap<String, IrType>,
+    function_param_types: HashMap<String, Vec<IrType>>,
     functions_with_sret_param: std::collections::HashSet<String>,
     current_return_type: IrType,
     peephole: bool,
@@ -119,6 +120,7 @@ impl CompilerRv64 {
             data: DataSection::new(),
             type_aliases: HashMap::new(),
             function_return_types: HashMap::new(),
+            function_param_types: HashMap::new(),
             functions_with_sret_param: std::collections::HashSet::new(),
             current_return_type: IrType::Void,
             peephole: false,
@@ -222,6 +224,7 @@ impl CompilerRv64 {
         self.data.reset();
         self.type_aliases.clear();
         self.function_return_types.clear();
+        self.function_param_types.clear();
         self.functions_with_sret_param.clear();
         self.heap_alloc_counter = 0;
 
@@ -247,6 +250,8 @@ impl CompilerRv64 {
         for ext in &program.extern_fns {
             self.function_return_types
                 .insert(ext.name.clone(), ext.return_type.clone());
+            self.function_param_types
+                .insert(ext.name.clone(), ext.params.clone());
         }
         for func in &program.functions {
             self.function_return_types
@@ -258,6 +263,15 @@ impl CompilerRv64 {
             ) {
                 self.functions_with_sret_param.insert(func.name.clone());
             }
+            // The caller passes that pointer without listing it as an argument.
+            let hidden = usize::from(self.functions_with_sret_param.contains(&func.name));
+            self.function_param_types.insert(
+                func.name.clone(),
+                func.params[hidden..]
+                    .iter()
+                    .map(|param| param.ty.clone())
+                    .collect(),
+            );
         }
 
         for func in &program.functions {
@@ -895,7 +909,7 @@ impl CompilerRv64 {
                 IrCmpOp::Ne => {
                     let tmp = self.emitter.alloc_temp_reg();
                     feq(self, tmp, lhs_fp, rhs_fp);
-                    self.emitter.emit_not(result_tmp, tmp);
+                    self.emitter.emit_xori(result_tmp, tmp, 1);
                 }
                 IrCmpOp::Slt | IrCmpOp::Ult => flt(self, result_tmp, lhs_fp, rhs_fp),
                 IrCmpOp::Sle | IrCmpOp::Ule => fle(self, result_tmp, lhs_fp, rhs_fp),
@@ -1423,7 +1437,8 @@ impl CompilerRv64 {
                     }
                 }
             } else {
-                let resolved_val = self.resolve_value_type(val, ctx);
+                let return_type = self.current_return_type.clone();
+                let resolved_val = self.typed_operand(val, Some(&return_type), ctx);
                 if matches!(resolved_val, IrType::Float(_)) {
                     let val_fp = self.load_float_value_to_temp(val, &resolved_val, ctx);
                     match resolved_val {
@@ -1714,6 +1729,21 @@ impl CompilerRv64 {
                 IrType::Pointer(Box::new(IrType::Integer(hll_ir::IntWidth::I8)))
             }
         }
+    }
+
+    // A float constant has no width of its own, so it takes the declared one.
+    pub(super) fn typed_operand(
+        &self,
+        val: &IrValue,
+        declared: Option<&IrType>,
+        ctx: &FunctionContext,
+    ) -> IrType {
+        if matches!(val, IrValue::Float(_))
+            && let Some(ty @ IrType::Float(_)) = declared.map(|ty| self.resolve_ir_type(ty))
+        {
+            return ty;
+        }
+        self.resolve_ir_type(&self.resolve_value_type(val, ctx))
     }
 
     // Width picks the move (`fmv.s` for f32, `fmv.d` for f64). Used to place
