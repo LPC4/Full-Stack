@@ -688,6 +688,7 @@ fn inspecting_a_breakpoint_preserves_execution_and_returns_to_pc() {
                 .insert(live.resolve_breakpoint("loop").expect("loop"));
             app
         });
+    harness.get_by_label("Breakpoints").click();
     harness.run_steps(3);
     let live = harness.state().live.as_ref().expect("live session");
     let (pc, steps) = (live.registers().pc, live.steps);
@@ -740,7 +741,7 @@ fn back_to_pc_reveals_the_source_from_the_kernel_layout() {
         });
     harness.run_steps(3);
     harness.get_by_label("02_array_sum/array_sum.s:18");
-    harness.get_by_label("Kernel").click();
+    choose_layout(&mut harness, "Kernel");
     harness.run_steps(3);
     harness.get_by_label("Boot the kernel to see its processes.");
     harness.get_by_label("Back to PC").click();
@@ -762,6 +763,168 @@ fn lesson_debugger(path: &str) -> Harness<'static, FullStackApp> {
         });
     harness.run_steps(3);
     harness
+}
+
+fn choose_layout(harness: &mut Harness<'_, FullStackApp>, name: &str) {
+    harness.get_by_label_contains("Layout").click();
+    harness.run_steps(3);
+    harness.get_by_label(name).click();
+    harness.run_steps(3);
+}
+
+#[test]
+fn a_kernel_debug_session_shows_its_terminal() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 768.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            let mut app = test_app(IdeWorkspace::sample().expect("sample"));
+            app.select_config(0);
+            app.debug_selected_config(1.0);
+            app
+        });
+    harness.run_steps(3);
+    assert!(harness.state().debugger_focused());
+    assert!(harness.state().terminal_visible(), "default layout");
+    choose_layout(&mut harness, "Kernel");
+    assert!(harness.state().terminal_visible(), "kernel layout");
+}
+
+#[test]
+fn time_travel_stays_in_the_timeline_pane() {
+    let mut harness = lesson_debugger("02_array_sum/array_sum.s");
+    harness.get_by_label("Breakpoints").click();
+    harness.run_steps(3);
+    harness.get_by_label("No breakpoints set");
+    assert!(harness.query_by_label("Time travel").is_none());
+    harness.get_by_label("Timeline").click();
+    harness.run_steps(3);
+    harness.get_by_label("Time travel");
+}
+
+#[test]
+fn layout_presets_wait_in_the_menu() {
+    let mut harness = lesson_debugger("02_array_sum/array_sum.s");
+    assert!(harness.query_by_label("CPU").is_none());
+    choose_layout(&mut harness, "CPU");
+    assert!(harness.query_by_label("CPU").is_none());
+    harness.get_by_label("Pipeline");
+    choose_layout(&mut harness, "Default");
+    harness.get_by_label("Call Stack");
+}
+
+#[test]
+fn debugger_shortcuts_work_until_the_terminal_has_the_keyboard() {
+    let mut harness = lesson_debugger("02_array_sum/array_sum.s");
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);
+    harness.run_steps(2);
+    assert!(harness.state_mut().quick_open.take().is_some());
+    let screen = harness.get_by_label("Machine").rect().left_bottom() + egui::vec2(8.0, 40.0);
+    harness.hover_at(screen);
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton {
+            pos: screen,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    harness.run_steps(3);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);
+    harness.run_steps(2);
+    assert!(harness.state().quick_open.is_none());
+    let steps = |app: &FullStackApp| app.live.as_ref().expect("session").steps;
+    let before = steps(harness.state());
+    harness.key_press(egui::Key::F10);
+    harness.run_steps(2);
+    assert!(steps(harness.state()) > before);
+}
+
+#[test]
+fn the_layout_menu_works_from_the_keyboard() {
+    let mut harness = lesson_debugger("02_array_sum/array_sum.s");
+    harness.get_by_label_contains("Layout").focus();
+    harness.run_steps(2);
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    harness.get_by_label_contains("Arrange panes").focus();
+    harness.run_steps(2);
+    let press = |harness: &mut Harness<'_, FullStackApp>, key| {
+        harness.key_press(key);
+        harness.run_steps(3);
+    };
+    press(&mut harness, egui::Key::ArrowRight);
+    press(&mut harness, egui::Key::ArrowRight);
+    assert!(harness.get_by_label("Maximize").is_focused());
+    press(&mut harness, egui::Key::ArrowLeft);
+    assert!(harness.query_by_label("Maximize").is_none());
+    press(&mut harness, egui::Key::ArrowRight);
+    press(&mut harness, egui::Key::Enter);
+    harness.get_by_label("Restore");
+    assert!(harness.get_by_label_contains("Layout").is_focused());
+}
+
+#[test]
+fn register_values_fit_a_narrow_pane() {
+    let mut harness = lesson_debugger("02_array_sum/array_sum.s");
+    harness.set_size(egui::vec2(768.0, 900.0));
+    harness.run_steps(4);
+    let fits = |harness: &Harness<'_, FullStackApp>| {
+        let right = harness.get_by_label("Register sp").rect().right();
+        assert!(right <= 768.0, "register row ends at {right}");
+    };
+    fits(&harness);
+    for _ in 0..4 {
+        harness.state_mut().step_selected_live_machine();
+        harness.run_steps(3);
+        fits(&harness);
+    }
+}
+
+#[test]
+fn source_settles_on_the_last_line_it_was_sent_to() {
+    let path = VPath::parse("10_stdlib/build_sequence.hll").expect("path");
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 600.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_eframe(move |cc| {
+            theme::apply(&cc.egui_ctx);
+            let mut app = test_app(IdeWorkspace::lessons().expect("lessons"));
+            app.select_config(app.config_index_for_path(&path).expect("target"));
+            app.debug_selected_config(1.0);
+            app
+        });
+    // The harness turns scroll animations off; the app runs with them on.
+    harness
+        .ctx
+        .all_styles_mut(|style| style.scroll_animation = Default::default());
+    harness.run_steps(60);
+    let live = harness.state().live.as_ref().expect("session");
+    let start = live.registers().pc & !0xffff;
+    let lines = (0..0x4000)
+        .map(|word| start + word * 4)
+        .filter_map(|address| Some((live.source_for_pc(address)?.1, address)));
+    let (here, near) = lines.clone().min().expect("first line");
+    let (last, far) = lines.max().expect("last line");
+    assert!(last - here > 40, "lines {here} and {last} fit one pane");
+
+    // The return can come at any point of the first scroll.
+    for delay in 1..10 {
+        harness.state_mut().inspect_instruction(far);
+        harness.run_steps(delay);
+        harness.state_mut().inspect_instruction(near);
+        harness.run_steps(60);
+
+        let row = harness
+            .get_by_label(&format!("toggle breakpoint line {here}"))
+            .rect();
+        let top = harness.get_by_label("Disassembly").rect().bottom();
+        let bottom = harness.get_by_label("Breakpoints").rect().top();
+        assert!(
+            top <= row.top() && row.bottom() <= bottom,
+            "after {delay} frames line {here} is at {row:?}, outside {top}..{bottom}"
+        );
+    }
 }
 
 #[test]
@@ -844,10 +1007,10 @@ fn stack_slots_open_in_memory() {
 #[test]
 fn an_empty_kernel_layout_offers_the_way_back() {
     let mut harness = lesson_debugger("02_array_sum/array_sum.s");
-    harness.get_by_label("Kernel").click();
+    choose_layout(&mut harness, "Kernel");
     harness.run_steps(3);
     harness
-        .get_all_by_label("Use the Lesson layout")
+        .get_all_by_label("Use the default layout")
         .next()
         .expect("offer")
         .click();
@@ -883,6 +1046,21 @@ fn a_target_is_found_by_typing_and_picked_with_enter() {
         config.name
     );
     assert_eq!(harness.state().target_filter, None, "the list closed");
+}
+
+#[test]
+fn the_target_list_stays_compact_in_a_wide_window() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 768.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            test_app(IdeWorkspace::sample().expect("demo"))
+        });
+    harness.run_steps(3);
+    harness.get_by_role(egui::accesskit::Role::ComboBox).click();
+    harness.run_steps(3);
+    let width = harness.get_by_label("Boot kernel + shell").rect().width();
+    assert!(width <= 640.0, "target row is {width} wide");
 }
 
 #[test]
@@ -964,7 +1142,7 @@ fn focus_shows_for_the_keyboard_and_hides_for_the_mouse() {
     harness.key_press(egui::Key::Tab);
     harness.run_steps(2);
     assert!(harness.state().keyboard_focus);
-    harness.get_by_label("Kernel").click();
+    choose_layout(&mut harness, "Kernel");
     harness.run_steps(2);
     assert!(!harness.state().keyboard_focus);
 }
@@ -990,6 +1168,61 @@ fn closing_settings_returns_the_keyboard() {
     harness.run_steps(3);
     assert!(!harness.state().settings_open);
     assert_eq!(harness.ctx.memory(|memory| memory.focused()), focused);
+}
+
+#[test]
+fn escape_dismisses_what_covers_settings_before_settings() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 768.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            let mut app = test_app(IdeWorkspace::lessons().expect("lessons"));
+            app.settings_open = true;
+            app
+        });
+    harness.run_steps(3);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::P);
+    harness.run_steps(3);
+    assert!(harness.state().quick_open.is_some());
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(harness.state().quick_open.is_none());
+    assert!(harness.state().settings_open);
+
+    harness.get_by_role(egui::accesskit::Role::ComboBox).click();
+    harness.run_steps(3);
+    assert!(harness.state().target_filter.is_some());
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(harness.state().target_filter.is_none());
+    assert!(harness.state().settings_open);
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(!harness.state().settings_open);
+}
+
+#[test]
+fn resetting_a_settings_section_restores_all_of_it() {
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(1366.0, 768.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            let mut app = test_app(IdeWorkspace::lessons().expect("lessons"));
+            app.settings.confirm_discard_on_close = true;
+            app.settings.check_on_save = false;
+            app.settings_open = true;
+            app
+        });
+    harness.run_steps(3);
+    // Sections follow page order: Appearance, then Editor.
+    harness
+        .get_all_by_label("Reset")
+        .nth(1)
+        .expect("Editor reset")
+        .click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().settings, settings::AppSettings::default());
 }
 
 #[test]

@@ -120,6 +120,8 @@ where
     let mut out = CodeViewOutput::default();
     egui::ScrollArea::both()
         .id_salt(("code_scroll", id_salt.clone()))
+        // Animated targets apply a frame late, so a held jump would overshoot.
+        .animated(false)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.horizontal_top(|ui| {
@@ -128,17 +130,9 @@ where
                     Some((line, false)) => out.bp_toggle = Some(line),
                     None => {}
                 }
-                // Paint last frame's bands first, so this frame's text lands on
-                // top of them (egui has no per-shape z within a layer).
-                let dbg_id = ui.make_persistent_id(("dbg_line", &id_salt));
-                let pc_id = dbg_id.with("pc");
-                paint_debug_band(ui, pc_id, theme::ELECTRIC);
-                let mark = if debug.inspecting {
-                    theme::WARNING
-                } else {
-                    theme::ELECTRIC
-                };
-                paint_debug_band(ui, dbg_id, mark);
+                // Reserved under the text; filled once its layout is known.
+                let pc_band = ui.painter().add(egui::Shape::Noop);
+                let current_band = ui.painter().add(egui::Shape::Noop);
                 let hl_id = ui.make_persistent_id(("cur_line", &id_salt));
                 let show_cursor_band =
                     interactive && show_current_line && debug.current_line.is_none();
@@ -224,17 +218,19 @@ where
                     }
                 }
                 hover_diagnostic_spans(ui, &output, &buf, marks);
-                // Stash the paused line's row band to paint under next frame's text.
-                for (id, line) in [(dbg_id, debug.current_line), (pc_id, debug.pc_line)] {
-                    let band = line.map(|line| line_band(&output, &buf, line));
-                    ui.data_mut(|d| match band {
-                        Some(band) => {
-                            d.insert_temp(id, band);
-                        }
-                        None => {
-                            d.remove::<[f32; 4]>(id);
-                        }
-                    });
+                let mark = if debug.inspecting {
+                    theme::WARNING
+                } else {
+                    theme::ELECTRIC
+                };
+                for (slot, line, mark) in [
+                    (pc_band, debug.pc_line, theme::ELECTRIC),
+                    (current_band, debug.current_line, mark),
+                ] {
+                    if let Some(line) = line {
+                        let band = line_band(&output, &buf, line);
+                        ui.painter().set(slot, debug_band(ui, band, mark));
+                    }
                 }
             });
         });
@@ -306,17 +302,15 @@ pub(super) fn hover_diagnostic_spans(
     }
 }
 
-// Painted from coords stashed last frame, so this frame's text lands on top.
-fn paint_debug_band(ui: &egui::Ui, dbg_id: egui::Id, mark: egui::Color32) {
-    let Some(band) = ui.data(|d| d.get_temp::<[f32; 4]>(dbg_id)) else {
-        return;
-    };
+fn debug_band(ui: &egui::Ui, band: [f32; 4], mark: egui::Color32) -> egui::Shape {
     // The text rect ends at the longest line; the band should reach the pane edge.
     let right = band[3].max(ui.clip_rect().right());
     let rect = egui::Rect::from_min_max(pos2(band[2], band[0]), pos2(right, band[1]));
-    ui.painter().rect_filled(rect, 0.0, theme::SURFACE);
     let bar = egui::Rect::from_min_max(rect.left_top(), pos2(band[2] + 2.0, band[1]));
-    ui.painter().rect_filled(bar, 0.0, mark);
+    egui::Shape::Vec(vec![
+        egui::Shape::rect_filled(rect, 0.0, theme::SURFACE),
+        egui::Shape::rect_filled(bar, 0.0, mark),
+    ])
 }
 
 pub(super) fn line_band(

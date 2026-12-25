@@ -1,3 +1,4 @@
+mod menu;
 mod saved;
 mod trail;
 
@@ -64,40 +65,70 @@ const SOLO_TITLE_WIDTH: f32 = 100.0;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Default, Serialize, Deserialize)]
 enum Preset {
     #[default]
-    Lesson,
+    #[serde(alias = "Lesson")]
+    Default,
     Cpu,
     Kernel,
 }
 
 impl Preset {
-    fn layout(self) -> Dock {
+    const ALL: [Self; 3] = [Self::Default, Self::Cpu, Self::Kernel];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default",
+            Self::Cpu => "CPU",
+            Self::Kernel => "Kernel",
+        }
+    }
+
+    // Upper left, lower left, upper right, lower right.
+    fn groups(self) -> [Vec<Pane>; 4] {
         use Inspect::{Caches, CallStack, Cpu, Pipeline, Processes, Trace};
-        use Pane::{Breakpoints, Disassembly, Inspector, Memory, Source, Stack, Timeline};
-        let [top, bottom, right, lower] = match self {
-            Self::Lesson => [
+        use Pane::{
+            Breakpoints, Disassembly, Inspector, Memory, Source, Stack, Terminal, Timeline,
+        };
+        match self {
+            Self::Default => [
                 vec![Source, Disassembly],
-                vec![Memory, Stack],
+                vec![Terminal, Breakpoints, Timeline],
                 vec![Inspector(Cpu), Inspector(CallStack)],
-                vec![Breakpoints, Timeline],
+                vec![Memory, Stack],
             ],
             Self::Cpu => [
                 vec![Disassembly, Source],
-                vec![Inspector(Pipeline), Memory],
+                vec![Inspector(Pipeline), Memory, Terminal],
                 vec![Inspector(Cpu)],
                 vec![Inspector(Caches), Breakpoints, Timeline],
             ],
             Self::Kernel => [
-                vec![Inspector(Processes), Source],
-                vec![Memory, Stack],
+                vec![Inspector(Processes), Source, Disassembly],
+                vec![Terminal, Breakpoints, Timeline],
                 vec![Inspector(Cpu), Inspector(CallStack)],
-                vec![Inspector(Trace), Breakpoints, Timeline],
+                vec![Inspector(Trace), Memory, Stack],
             ],
-        };
+        }
+    }
+
+    // The panes a reopened one sits with; anything unplaced joins the registers.
+    fn neighbors(self, pane: Pane) -> Vec<Pane> {
+        self.groups()
+            .into_iter()
+            .find(|group| group.contains(&pane))
+            .unwrap_or_else(|| vec![Pane::Inspector(Inspect::Cpu)])
+    }
+
+    fn layout(self) -> Dock {
+        // Tall enough at 1366x768 for most registers, with some memory left below them.
+        Self::arrange(self.groups(), 0.7)
+    }
+
+    fn arrange([top, bottom, right, lower]: [Vec<Pane>; 4], side_fraction: f32) -> Dock {
         let mut dock = Dock::new(top);
         let tree = dock.main_surface_mut();
         let [left, side] = tree.split_right(NodeIndex::root(), 0.63, right);
         tree.split_below(left, 0.57, bottom);
-        tree.split_below(side, 0.57, lower);
+        tree.split_below(side, side_fraction, lower);
         dock
     }
 }
@@ -119,13 +150,15 @@ pub(super) struct Workspace {
     trail: trail::Trail,
     // Right edge of the tabs in the strip above the pane being drawn.
     strip_right: f32,
+    // Kept apart because the dock is swapped out while its panes are drawn.
+    has_timeline: bool,
 }
 
 impl Default for Workspace {
     fn default() -> Self {
         Self {
-            preset: Preset::Lesson,
-            docks: [Preset::Lesson, Preset::Cpu, Preset::Kernel].map(Preset::layout),
+            preset: Preset::Default,
+            docks: Preset::ALL.map(Preset::layout),
             maximized: None,
             pending: None,
             compact: None,
@@ -133,6 +166,7 @@ impl Default for Workspace {
             reveals: 0,
             trail: trail::Trail::default(),
             strip_right: 0.0,
+            has_timeline: false,
         }
     }
 }
@@ -183,16 +217,20 @@ impl Workspace {
     }
 
     pub(super) fn has_timeline(&self) -> bool {
-        self.dock().find_tab(&Pane::Timeline).is_some()
+        self.has_timeline
     }
 
     // The way out of a Kernel layout that has no kernel behind it.
-    pub(super) fn offers_lesson_layout(&self) -> bool {
+    pub(super) fn offers_default_layout(&self) -> bool {
         self.preset == Preset::Kernel
     }
 
-    pub(super) fn show_lesson_layout(&mut self) {
-        self.preset = Preset::Lesson;
+    pub(super) fn show_default_layout(&mut self) {
+        self.show_preset(Preset::Default);
+    }
+
+    fn show_preset(&mut self, preset: Preset) {
+        self.preset = preset;
         self.maximized = None;
         self.compact = None;
     }
@@ -202,7 +240,7 @@ impl Workspace {
     }
 
     pub(super) fn show_disassembly(&mut self) {
-        if self.preset == Preset::Lesson {
+        if self.preset == Preset::Default {
             self.pending = Some(Command::Reveal(Pane::Disassembly));
         }
     }
@@ -237,6 +275,10 @@ impl Workspace {
             Command::Reveal(pane) => {
                 self.maximized = None;
                 if dock.find_tab(&pane).is_none() {
+                    let neighbors = self.preset.neighbors(pane);
+                    if let Some(home) = neighbors.iter().find_map(|near| dock.find_tab(near)) {
+                        dock.set_focused_node_and_surface(home.node_path());
+                    }
                     dock.push_to_focused_leaf(pane);
                 }
                 pane
@@ -291,13 +333,6 @@ impl Workspace {
         let row = ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.y = metrics::TOOLBAR_PAD_Y;
             ui.add_space(metrics::PANEL_INSET_X);
-            let presets = [Preset::Lesson, Preset::Cpu, Preset::Kernel];
-            let names = ["Lesson", "CPU", "Kernel"];
-            if let Some(index) = chrome::segmented(ui, &names, self.preset as usize) {
-                self.preset = presets[index];
-                self.maximized = None;
-                self.compact = None;
-            }
             if narrow && self.compact.is_none() {
                 let active = self
                     .dock()
@@ -312,8 +347,7 @@ impl Workspace {
                     .map(|(_, pane)| *pane);
                 self.compact = active;
             }
-            ui.add_space(metrics::SECTION_GAP);
-            ui.menu_button(menu_title("Views"), |ui| {
+            menu::dropdown(ui, "Views", |ui| {
                 for pane in Pane::ALL {
                     if ui
                         .selectable_label(self.visible(pane), pane.label())
@@ -324,12 +358,23 @@ impl Workspace {
                     }
                 }
             });
-            ui.menu_button(menu_title("Layout"), |ui| {
-                let open: Vec<_> = self.dock().iter_all_tabs().map(|(_, p)| *p).collect();
-                for &pane in &open {
-                    ui.menu_button(pane.label(), |ui| self.pane_menu(ui, pane, &open));
+            menu::dropdown(ui, "Layout", |ui| {
+                for preset in Preset::ALL {
+                    if ui
+                        .selectable_label(self.preset == preset, preset.label())
+                        .clicked()
+                    {
+                        self.show_preset(preset);
+                        ui.close();
+                    }
                 }
                 ui.separator();
+                menu::submenu(ui, "Arrange panes", |ui| {
+                    let open: Vec<_> = self.dock().iter_all_tabs().map(|(_, p)| *p).collect();
+                    for &pane in &open {
+                        menu::submenu(ui, pane.label(), |ui| self.pane_menu(ui, pane, &open));
+                    }
+                });
                 if ui.button("Reset current layout").clicked() {
                     self.docks[self.preset as usize] = self.preset.layout();
                     self.compact = None;
@@ -397,7 +442,7 @@ impl Workspace {
             ui.close();
         }
         for &target in open.iter().filter(|&&other| other != pane) {
-            ui.menu_button(format!("Move to {}", target.label()), |ui| {
+            menu::submenu(ui, &format!("Move to {}", target.label()), |ui| {
                 for (label, insert) in [
                     ("Group as tab", TabInsert::Append),
                     ("Left", TabInsert::Split(Split::Left)),
@@ -555,6 +600,7 @@ impl FullStackApp {
             None => {}
         }
         let workspace = &mut self.debug_workspace;
+        workspace.has_timeline = workspace.dock().find_tab(&Pane::Timeline).is_some();
         if let Some(pane) = workspace.maximized.or(workspace.compact) {
             ui.spacing_mut().item_spacing.y = 0.0;
             chrome::panel_header(ui, pane.label());
@@ -693,10 +739,6 @@ impl FullStackApp {
             }
         });
     }
-}
-
-fn menu_title(name: &str) -> egui::RichText {
-    theme::ui(format!("{name} {}", theme::icons::CARET_DOWN), theme::TEXT)
 }
 
 struct Viewer<'a> {

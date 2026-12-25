@@ -191,7 +191,7 @@ impl FullStackApp {
     ) {
         let Some(prev) = prev else {
             let hint = "Click a register to follow it in Memory";
-            ui.label(theme::ui(hint, theme::TEXT_DIM));
+            ui.add(egui::Label::new(theme::ui(hint, theme::TEXT_DIM)).truncate());
             return;
         };
         let effect = self.live.as_ref().and_then(|live| live.step_effect());
@@ -224,7 +224,8 @@ impl FullStackApp {
             ));
         }
         if changes.is_empty() {
-            ui.label(theme::ui("No registers or memory changed", theme::TEXT_DIM));
+            let unchanged = theme::ui("No registers or memory changed", theme::TEXT_DIM);
+            ui.add(egui::Label::new(unchanged).truncate());
         }
         let right = ui.max_rect().right() - metrics::PANEL_INSET_X;
         let char_w = ui.fonts_mut(|f| f.glyph_width(&theme::ui_font(), '0'));
@@ -240,7 +241,13 @@ impl FullStackApp {
                     .on_hover_text(hidden.join("\n"));
                 break;
             }
-            if ui.button(theme::ui(text, theme::ELECTRIC)).clicked() {
+            let button = egui::Button::new(theme::ui(text, theme::ELECTRIC)).truncate();
+            let room = (right - reserve - ui.cursor().left()).max(0.0);
+            let response = ui.scope(|ui| {
+                ui.set_max_width(room);
+                ui.add(button)
+            });
+            if response.inner.clicked() {
                 match *change {
                     StepChange::Register(i) => self.memory_view.follow_register(i, regs.x[i]),
                     StepChange::Memory(address) => self.memory_view.reveal_virtual(address),
@@ -274,7 +281,8 @@ impl FullStackApp {
                 text.split_whitespace().collect::<Vec<_>>().join(" ")
             },
         );
-        ui.label(theme::mono(text, metrics::LABEL_TEXT_SIZE, theme::TEXT));
+        let text = theme::mono(text, metrics::LABEL_TEXT_SIZE, theme::TEXT);
+        ui.add(egui::Label::new(text).truncate());
         let Some(access) = live.next_access() else {
             return;
         };

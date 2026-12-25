@@ -76,11 +76,13 @@ impl FullStackApp {
         if let Some(pid) = self.inspector.pid
             && !cache.processes.iter().any(|p| p.pid == pid)
         {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!("PID {pid} is no longer listed."));
-                if ui.small_button("Clear").clicked() {
-                    self.inspector.pid = None;
-                }
+            chrome::indented(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("PID {pid} is no longer listed."));
+                    if ui.small_button("Clear").clicked() {
+                        self.inspector.pid = None;
+                    }
+                });
             });
         }
         if cache.processes.is_empty() {
@@ -138,6 +140,7 @@ impl FullStackApp {
                 "saved SP"
             };
             kv_line(ui, sp_label, &format!("{:#x}", process.sp));
+            ui.add_space(metrics::SECTION_GAP);
             let debug = self.launch_mode == LaunchMode::Debug;
             ui.add_enabled_ui(debug, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -307,11 +310,13 @@ impl FullStackApp {
         };
         if let Some(pid) = self.inspector.pid {
             let count = cache.trace.iter().filter(|entry| entry.pid == pid).count();
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!("PID {pid} | {count} calls"));
-                if ui.small_button("All processes").clicked() {
-                    self.inspector.pid = None;
-                }
+            chrome::indented(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("PID {pid} | {count} calls"));
+                    if ui.small_button("All processes").clicked() {
+                        self.inspector.pid = None;
+                    }
+                });
             });
         }
         if cache.trace.is_empty() {
@@ -412,7 +417,10 @@ fn fs_node_rows(
     }
     let indent = metrics::PANEL_INSET_X + depth as f32 * metrics::TREE_INDENT;
     let (label, color) = if node.is_dir {
-        (format!("{}/", node.name), theme::TEXT_DIM)
+        (
+            format!("{}/", node.name.trim_end_matches('/')),
+            theme::TEXT_DIM,
+        )
     } else {
         (
             node.name.clone(),
@@ -572,6 +580,8 @@ mod tests {
                 live.pause();
                 app
             });
+        harness.get_by_label_contains("Layout").click();
+        harness.run_steps(3);
         harness.get_by_label("Kernel").click();
         harness.run_steps(3);
         harness.get_by_label("PID 1").click();

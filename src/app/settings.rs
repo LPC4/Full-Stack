@@ -186,6 +186,7 @@ impl FullStackApp {
                             s.check_on_save = defaults.check_on_save;
                             s.check_on_idle = defaults.check_on_idle;
                             s.save_all_before_run = defaults.save_all_before_run;
+                            s.confirm_discard_on_close = defaults.confirm_discard_on_close;
                         }
                         toggle_row(
                             ui,

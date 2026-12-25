@@ -5,6 +5,7 @@ use super::{FullStackApp, chrome, debug_workspace::MemoryPlace, inspector::frame
 use crate::ui::theme;
 use eframe::egui;
 use egui::{Align2, FontId, Sense, pos2, vec2};
+use full_stack::session::{LiveMachine, MachineState};
 use full_stack::workspace::VPath;
 use virtual_machine::cpu::decoder::{self, DecodedInsn};
 
@@ -24,6 +25,8 @@ pub(crate) struct MemoryViewState {
     pub(super) reveal_memory: bool,
     pub(super) follow: Option<usize>,
     reveal: bool,
+    // The stack pointer the Stack pane last scrolled to.
+    stack_sp: Option<u64>,
     // The last jump, for the debugger's back and forward trail.
     pub(super) jumped: Option<(MemoryPlace, MemoryPlace)>,
 }
@@ -40,6 +43,7 @@ impl Default for MemoryViewState {
             reveal_memory: false,
             follow: None,
             reveal: true,
+            stack_sp: None,
             jumped: None,
         }
     }
@@ -319,7 +323,7 @@ impl FullStackApp {
         }
         let grid = Grid::new(ui);
         let width = ui.available_width() - 2.0 * metrics::PANEL_INSET_X;
-        let columns = if grid.x(0.0, ascii_col(MEM_ROW_BYTES)) <= width {
+        let columns = if grid.x(0.0, ascii_col(MEM_ROW_BYTES) + MEM_ROW_BYTES) <= width {
             16
         } else {
             8
@@ -457,13 +461,19 @@ impl FullStackApp {
                 metrics::STATUS_TEXT_SIZE,
                 theme::ELECTRIC,
             ));
-            ui.label(theme::ui(
-                format!("{} bytes used", model.top.saturating_sub(model.sp)),
-                theme::TEXT_FAINT,
-            ));
+            if let Some(used) = model.used {
+                ui.label(theme::ui(format!("{used} bytes used"), theme::TEXT_FAINT));
+            }
         });
         ui.add_space(metrics::PANEL_HEADER_PAD_BOTTOM);
         chrome::hairline(ui);
+
+        // While running, sp moves every frame and would never let the reader scroll.
+        let reveal_sp =
+            live.state != MachineState::Running && self.memory_view.stack_sp != Some(model.sp);
+        if reveal_sp {
+            self.memory_view.stack_sp = Some(model.sp);
+        }
 
         let mut action = None;
         let grid = Grid::new(ui);
@@ -479,6 +489,13 @@ impl FullStackApp {
                         StackRow::Caption(text) => caption_row(ui, text),
                         StackRow::Frame { name, bytes } => frame_row(ui, &grid, name, *bytes),
                         StackRow::Slot(slot) => {
+                            if reveal_sp && slot.is_sp {
+                                let row = pos2(ui.clip_rect().center().x, ui.cursor().top());
+                                ui.scroll_to_rect(
+                                    egui::Rect::from_min_size(row, vec2(0.0, metrics::ROW_HEIGHT)),
+                                    None,
+                                );
+                            }
                             let mapped = slot.value != 0 && live.translate(slot.value).is_some();
                             action = stack_row(ui, &grid, slot, mapped).or_else(|| action.take());
                         }
@@ -720,11 +737,12 @@ enum StackRow {
 struct StackModel {
     sp: u64,
     fp: u64,
-    top: u64,
+    // Bytes below the initial sp; `None` on a stack that did not start there.
+    used: Option<u64>,
     rows: Vec<StackRow>,
 }
 
-fn stack_model(live: &full_stack::session::LiveMachine) -> Option<StackModel> {
+fn stack_model(live: &LiveMachine) -> Option<StackModel> {
     let regs = live.registers();
     let sp = regs.x[2];
     let fp = regs.x[8];
@@ -733,6 +751,9 @@ fn stack_model(live: &full_stack::session::LiveMachine) -> Option<StackModel> {
     if sp == 0 || sp >= top || top - sp > 1 << 30 {
         return None;
     }
+    // Any other stack lives in the image (kernel trap stack) or below RAM (user pages).
+    let image_end = LiveMachine::runtime_address(live.symbols().total_bytes() as u64);
+    let on_boot_stack = sp >= image_end;
     let low = sp & !7;
     let high = top.min(low + STACK_MAX_BYTES);
     let bytes = live.read_virtual(low, (high - low) as usize);
@@ -785,7 +806,7 @@ fn stack_model(live: &full_stack::session::LiveMachine) -> Option<StackModel> {
     }
 
     let mut rows = vec![StackRow::Caption("high addresses".to_owned())];
-    if top > high {
+    if on_boot_stack && top > high {
         rows.push(StackRow::Caption(format!(
             "... {} bytes to top",
             top - high
@@ -835,7 +856,12 @@ fn stack_model(live: &full_stack::session::LiveMachine) -> Option<StackModel> {
     }
     rows.push(StackRow::Caption("low addresses".to_owned()));
 
-    Some(StackModel { sp, fp, top, rows })
+    Some(StackModel {
+        sp,
+        fp,
+        used: on_boot_stack.then_some(top - sp),
+        rows,
+    })
 }
 
 fn sym_off(live: &full_stack::session::LiveMachine, addr: u64) -> String {
@@ -1342,6 +1368,103 @@ mod tests {
             })
             .collect();
         assert_eq!(frames, [("fact()", 32); 5]);
+    }
+
+    fn asm_session(source: &str) -> LiveMachine {
+        use full_stack::runconfig::RunConfig;
+        use full_stack::session::SessionEngine;
+        use full_stack::workspace::MemoryFs;
+
+        let mut fs = MemoryFs::new();
+        let manifest = VPath::parse("demo/demo.build").expect("path");
+        let settings =
+            "name = \"demo\"\ntarget = \"freestanding\"\nentry = \"_start\"\nroot = \"demo.s\"\n";
+        fs.write_text(&manifest, settings).expect("manifest");
+        let root = VPath::parse("demo/demo.s").expect("path");
+        fs.write_text(&root, source).expect("source");
+        let build = SessionEngine::new(&fs)
+            .build_config(&RunConfig::hosted("Demo", manifest))
+            .expect("build");
+        let mut live = LiveMachine::new_freestanding(&build.artifacts).expect("boot");
+        live.pause();
+        live
+    }
+
+    #[test]
+    fn stack_usage_is_only_measured_on_the_boot_stack() {
+        let mut live = asm_session(
+            ".globl _start\n_start:\n    addi sp, sp, -32\n    la sp, other_top\n\
+             done:\n    j done\n\
+             .bss\nother:\n    .zero 2048\nother_top:\n    .zero 8\n",
+        );
+        live.step_in();
+        assert_eq!(stack_model(&live).expect("boot stack").used, Some(32));
+        let done = live.resolve_breakpoint("done").expect("done");
+        while live.registers().pc != done {
+            live.step_in();
+        }
+        let model = stack_model(&live).expect("stack in .bss");
+        assert_eq!(model.used, None);
+        let to_top = |row: &StackRow| matches!(row, StackRow::Caption(t) if t.contains("to top"));
+        assert!(!model.rows.iter().any(to_top));
+    }
+
+    #[test]
+    fn stack_pane_shows_sp_when_it_moves_and_otherwise_stays_put() {
+        use egui_kittest::{Harness, kittest::Queryable as _};
+
+        let mut app = FullStackApp::with_workspace(
+            full_stack::workspace::IdeWorkspace::lessons().expect("lessons"),
+            Default::default(),
+        );
+        let mut live = asm_session(
+            ".globl _start\n_start:\n    addi sp, sp, -1024\n    nop\n    addi sp, sp, -16\n",
+        );
+        live.step_in();
+        app.live = Some(live);
+        let size = egui::vec2(600.0, 240.0);
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .build_ui_state(|ui, app: &mut FullStackApp| app.show_stack(ui), app);
+        let sp_row = |harness: &Harness<'_, FullStackApp>| {
+            let sp = harness
+                .state()
+                .live
+                .as_ref()
+                .expect("session")
+                .registers()
+                .x[2];
+            harness.get_by_label(&format!("stack slot {sp:#x}")).rect()
+        };
+        let visible = |rect: egui::Rect| rect.top() >= 0.0 && rect.bottom() <= size.y;
+        harness.run_steps(30);
+        assert!(visible(sp_row(&harness)));
+
+        harness.hover_at(egui::pos2(300.0, 150.0));
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 600.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Default::default(),
+        });
+        harness.run_steps(30);
+        assert!(!visible(sp_row(&harness)), "scrolled away");
+        harness
+            .state_mut()
+            .live
+            .as_mut()
+            .expect("session")
+            .step_in();
+        harness.run_steps(30);
+        assert!(!visible(sp_row(&harness)), "sp did not move");
+        harness
+            .state_mut()
+            .live
+            .as_mut()
+            .expect("session")
+            .step_in();
+        harness.run_steps(30);
+        assert!(visible(sp_row(&harness)));
     }
 
     #[test]

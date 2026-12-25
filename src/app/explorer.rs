@@ -14,6 +14,12 @@ pub(crate) struct ExplorerState {
     confirm_delete: Option<VPath>,
 }
 
+impl ExplorerState {
+    pub(super) fn confirming_delete(&self) -> bool {
+        self.confirm_delete.is_some()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EditAction {
     NewFile,

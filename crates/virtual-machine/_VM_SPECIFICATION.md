@@ -1124,7 +1124,9 @@ negative codes indicate errors. The host run loop also stops if a step returns a
 Source-line stepping runs until the retired instruction maps to a different source location. A
 direct jump to its own address retires once and pauses at that address. Other loops, missing line
 entries, and never-returning calls are bounded by both an 8 ms wall-clock budget and a 2,000,000
-cycle cap so a synchronous step cannot monopolize the UI thread.
+cycle cap so a synchronous step cannot monopolize the UI thread. When either limit is reached inside
+a call being stepped over, the session keeps running to the return address and then finishes the
+line. Pause and breakpoints still stop it.
 
 Instruction stepping enters calls and pauses after exactly one instruction retires. Cycle stepping
 advances exactly one pipeline tick. A full pipeline can retire one instruction per cycle, so the two

@@ -209,3 +209,146 @@ fn code_tab_harness(text: &str) -> Harness<'static, String> {
         text.to_owned(),
     )
 }
+
+const IO_SYSCALLS: &str = "crates/os-runtime/kernel/syscall/io_syscalls.hll";
+
+fn kernel_at_reset() -> Harness<'static, FullStackApp> {
+    let mut harness = Harness::builder()
+        .with_size(vec2(1366.0, 768.0))
+        .build_eframe(|cc| {
+            theme::apply(&cc.egui_ctx);
+            let workspace = full_stack::workspace::IdeWorkspace::sample().expect("sample");
+            let mut app = FullStackApp::with_workspace(workspace, Default::default());
+            app.select_config(0);
+            app.debug_selected_config(1.0);
+            app
+        });
+    harness.run_steps(3);
+    harness
+}
+
+fn line_number<S>(harness: &Harness<'_, S>, line: usize) -> egui::Rect {
+    harness
+        .get_by_label(&format!("toggle breakpoint line {line}"))
+        .rect()
+}
+
+// The rows of the accent bars drawn beside the current line.
+fn current_line_marks<S>(harness: &Harness<'_, S>) -> Vec<egui::Rangef> {
+    fn collect(shape: &egui::Shape, marks: &mut Vec<egui::Rangef>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, marks)),
+            egui::Shape::Rect(bar)
+                if bar.fill == theme::ELECTRIC && (bar.rect.width() - 2.0).abs() < 0.01 =>
+            {
+                marks.push(bar.rect.y_range());
+            }
+            _ => {}
+        }
+    }
+    let mut marks = Vec::new();
+    for clipped in &harness.output().shapes {
+        collect(&clipped.shape, &mut marks);
+    }
+    marks
+}
+
+fn marks_line<S>(harness: &Harness<'_, S>, line: usize) -> bool {
+    let row = line_number(harness, line).y_range();
+    current_line_marks(harness)
+        .iter()
+        .any(|mark| row.contains(mark.center()))
+}
+
+#[test]
+fn source_returns_to_a_line_left_for_a_moment() {
+    let mut harness = kernel_at_reset();
+    let follow = |harness: &mut Harness<'_, FullStackApp>, line| {
+        harness.state_mut().code_follow = Some((IO_SYSCALLS.to_owned(), line));
+    };
+    follow(&mut harness, 42);
+    harness.run_steps(10);
+    let settled = line_number(&harness, 42);
+
+    follow(&mut harness, 75);
+    harness.step();
+    follow(&mut harness, 42);
+    harness.run_steps(10);
+    let returned = line_number(&harness, 42);
+    let pane = harness.get_by_label("Disassembly").rect().bottom()
+        ..harness.get_by_label("Stack").rect().top();
+    assert!(
+        pane.contains(&settled.top()) && pane.contains(&returned.top()),
+        "line 42 went from {settled:?} to {returned:?}, pane is {pane:?}"
+    );
+}
+
+#[test]
+fn a_jump_lands_on_the_line_and_marks_it() {
+    let text = "nop\n".repeat(100);
+    let mut harness = Harness::builder()
+        .with_size(vec2(400.0, 300.0))
+        .build_ui_state(
+            move |ui, line: &mut usize| {
+                let debug = SourceDebug {
+                    current_line: Some(*line),
+                    ..Default::default()
+                };
+                code_view(
+                    ui,
+                    CodeViewConfig {
+                        id_salt: "current_line",
+                        text: &text,
+                        highlighter: None,
+                        interactive: false,
+                        show_current_line: false,
+                        find: None,
+                        marks: &[],
+                        jump_to: Some((*line - 1) * 4),
+                        debug: &debug,
+                    },
+                );
+            },
+            3,
+        );
+    for line in [3, 5, 60, 58] {
+        *harness.state_mut() = line;
+        harness.run();
+        let row = line_number(&harness, line);
+        assert!(
+            0.0 <= row.top() && row.bottom() <= 300.0,
+            "line {line} is at {row:?}"
+        );
+        assert!(marks_line(&harness, line), "line {line} is not marked");
+        assert_eq!(current_line_marks(&harness).len(), 1);
+    }
+}
+
+#[test]
+fn code_without_source_marks_no_line_and_offers_disassembly() {
+    let mut harness = kernel_at_reset();
+    harness.get_by_label_contains("Step by line to reach code that does");
+    harness
+        .state_mut()
+        .live
+        .as_mut()
+        .expect("session")
+        .step_line();
+    harness.run_steps(5);
+    let (file, line) = harness.state().code_follow.clone().expect("source reached");
+    assert!(marks_line(&harness, line as usize));
+
+    let mut harness = kernel_at_reset();
+    harness.state_mut().code_follow = Some((file, line));
+    harness.run_steps(5);
+    harness.get_by_label("The pc has no source here. Showing the last known line.");
+    assert!(!marks_line(&harness, line as usize));
+    harness.get_by_label("Open Disassembly").click();
+    harness.run_steps(5);
+    assert!(
+        harness
+            .query_by_label_contains("The pc has no source here")
+            .is_none()
+    );
+    assert_eq!(harness.state().inspected_instruction(), None);
+}

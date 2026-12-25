@@ -79,8 +79,8 @@ impl FullStackApp {
                 stat_row(ui, "state", &machine_state_tag(&live.state));
                 stat_row(
                     ui,
-                    "steps",
-                    &crate::app::diagnostics::tally(live.steps, "step"),
+                    "ran",
+                    &crate::app::diagnostics::tally(live.steps, "cycle"),
                 );
                 if let MachineState::Exited(code) = live.state {
                     stat_row(ui, "exit", &code.to_string());
@@ -90,8 +90,8 @@ impl FullStackApp {
                 stat_row(ui, "state", "post-mortem");
                 stat_row(
                     ui,
-                    "steps",
-                    &crate::app::diagnostics::tally(vm.steps, "step"),
+                    "ran",
+                    &crate::app::diagnostics::tally(vm.steps, "cycle"),
                 );
                 if let Some(code) = vm.exit_code {
                     stat_row(ui, "exit", &code.to_string());

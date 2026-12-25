@@ -222,15 +222,15 @@ impl FullStackApp {
 
     fn unavailable_pane(&mut self, ui: &mut egui::Ui, pane: InspectorPane) {
         let hint = unavailable_hint(pane);
-        if !self.debugger_focused() || !self.debug_workspace.offers_lesson_layout() {
+        if !self.debugger_focused() || !self.debug_workspace.offers_default_layout() {
             chrome::centered_hint(ui, hint);
             return;
         }
         ui.add_space((ui.available_height() / 2.0 - metrics::ACTION_BUTTON_HEIGHT).max(0.0));
         ui.vertical_centered(|ui| {
             ui.label(theme::ui(hint, theme::TEXT_DIM));
-            if chrome::text_button(ui, "Use the Lesson layout", theme::TEXT).clicked() {
-                self.debug_workspace.show_lesson_layout();
+            if chrome::text_button(ui, "Use the default layout", theme::TEXT).clicked() {
+                self.debug_workspace.show_default_layout();
             }
         });
     }

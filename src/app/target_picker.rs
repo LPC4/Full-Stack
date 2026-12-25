@@ -4,7 +4,7 @@ use super::{BuildRef, FullStackApp, RunConfig, Tool, metrics};
 use crate::ui::theme;
 use eframe::egui;
 
-const POPUP_WIDTH: f32 = 380.0;
+const POPUP_WIDTH: f32 = 480.0;
 const LIST_HEIGHT: f32 = 340.0;
 // Room for the search field, the footer and the bars around the popup.
 const LIST_CLEARANCE: f32 = 160.0;
@@ -63,9 +63,7 @@ impl FullStackApp {
     }
 
     fn target_list(&mut self, ui: &mut egui::Ui) -> Option<Choice> {
-        let widest = ui.ctx().content_rect().width() - 32.0;
-        ui.set_min_width(POPUP_WIDTH.min(widest));
-        ui.set_max_width(widest);
+        ui.set_width(POPUP_WIDTH.min(ui.ctx().content_rect().width() - 32.0));
         let opened = self.target_filter.is_none();
         let filter = self.target_filter.get_or_insert_default();
         let field = ui.add(

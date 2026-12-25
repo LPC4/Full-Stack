@@ -29,9 +29,17 @@ struct TraceBuffer {
 
 trace_buffer: TraceBuffer = { .ring = [], .sequence = 0 }
 
+; The newest entry while its caller is blocked; the retried ecall reuses it.
+blocked_entry: TraceEntry* = null
+
 ; --- Public functions ---
 
 export syscall_trace_begin: (frame: layout.TrapFrame*, pid: u64) -> TraceEntry* {
+    if blocked_entry != null {
+        if blocked_entry.pid == pid {
+            return blocked_entry
+        }
+    }
     next: u64 = trace_buffer.sequence + 1
     slot: u64 = (next - 1) % TRACE_ENTRIES
     entry: TraceEntry* = (&trace_buffer.ring[slot * TRACE_ENTRY_SIZE]) as TraceEntry*
@@ -46,9 +54,16 @@ export syscall_trace_begin: (frame: layout.TrapFrame*, pid: u64) -> TraceEntry* 
     return entry
 }
 
-export syscall_trace_finish: (entry: TraceEntry*, result: u64) {
-    next: u64 = trace_buffer.sequence + 1
+export syscall_trace_finish: (entry: TraceEntry*, result: u64, action: layout.SysAction) {
     entry.result = result
-    entry.seq = next
-    trace_buffer.sequence = next
+    if entry != blocked_entry {
+        next: u64 = trace_buffer.sequence + 1
+        entry.seq = next
+        trace_buffer.sequence = next
+    }
+    blocked_entry = null
+    match action {
+        Block -> { blocked_entry = entry }
+        _ -> {}
+    }
 }

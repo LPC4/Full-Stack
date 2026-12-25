@@ -401,7 +401,7 @@ returns the exact copied name length, so no user-memory terminator is required.
 | `ExitSchedule` | Exit: mark EXITED, switch to next |
 | `Block` | Sleep the caller (input wait); not re-enqueued (6.4) |
 
-`syscalls.dispatch` records every ecall into a bounded trace ring before returning
+`syscalls.dispatch` records every call into a bounded trace ring before returning
 the action; the inner dispatch uses a scalar `match` on the syscall number.
 
 **Syscall trace ring.** `syscall_trace.hll` owns a fixed byte backing store for 256 entries.
@@ -410,8 +410,10 @@ the caller `pid`, the syscall number, all six payload words, and the result (`a0
 after dispatch). The slot for `seq` is `(seq - 1) % 256`, so the ring keeps the most
 recent 256 calls. Dispatch publishes lock-free: it fills the record, writes its
 `seq`, then advances the sequence counter last, so a reader that samples mid-write sees either
-the old counter or a fully written newest entry. A host-side layout assertion
-protects the inspector ABI. It is a read-only inspector feed: the GUI strace panel
+the old counter or a fully written newest entry. A blocked call re-executes its `ecall`
+until it completes; while its entry is still the newest, each retry updates that entry in
+place instead of adding one, so its result is final only once the call completes. A host-side
+layout assertion protects the inspector ABI. It is a read-only inspector feed: the GUI strace panel
 (`os_view::capture_trace`) drains it from guest memory each frame and renders the
 newest calls, filterable by pid, with negative returns highlighted. The kernel never
 reads the ring back.

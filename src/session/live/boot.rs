@@ -26,6 +26,7 @@ impl LiveMachine {
             fs_sym: None,
             resumed_from: None,
             temp_breakpoint: None,
+            line_step: None,
             prev_step_regs: None,
             step_effect: None,
             pause_reason: super::PauseReason::Entry,
@@ -56,6 +57,7 @@ impl LiveMachine {
             fs_sym: None,
             resumed_from: None,
             temp_breakpoint: None,
+            line_step: None,
             prev_step_regs: None,
             step_effect: None,
             pause_reason: super::PauseReason::Entry,
@@ -91,6 +93,7 @@ impl LiveMachine {
             fs_sym: FsSymbols::from_kernel(&kernel.linked),
             resumed_from: None,
             temp_breakpoint: None,
+            line_step: None,
             prev_step_regs: None,
             step_effect: None,
             pause_reason: super::PauseReason::Entry,
@@ -113,7 +116,7 @@ fn runtime_symbol_table(linked: &AssembledOutput) -> Vec<(u64, String)> {
     table
 }
 
-// Objects do not mark functions, so the code decides: a label that is branched to or run
+// Objects do not mark functions, so the code decides: a label that is jumped to or run
 // into from above belongs to the function before it, unless it is exported or called.
 fn function_table(linked: &AssembledOutput) -> Vec<(u64, String)> {
     let text = linked.text_bytes();
@@ -122,14 +125,14 @@ fn function_table(linked: &AssembledOutput) -> Vec<(u64, String)> {
         decoder::decode(word).ok()
     };
     let mut called = BTreeSet::new();
-    let mut branched = BTreeSet::new();
+    let mut jumped = BTreeSet::new();
     for addr in (0..text.len() as u64).step_by(4) {
         match decode_at(addr) {
             Some(DecodedInsn::Jal { rd: 1, imm }) => {
                 called.insert(addr.wrapping_add_signed(imm));
             }
-            Some(DecodedInsn::Branch { imm, .. }) => {
-                branched.insert(addr.wrapping_add_signed(imm));
+            Some(DecodedInsn::Branch { imm, .. } | DecodedInsn::Jal { rd: 0, imm }) => {
+                jumped.insert(addr.wrapping_add_signed(imm));
             }
             _ => {}
         }
@@ -153,7 +156,7 @@ fn function_table(linked: &AssembledOutput) -> Vec<(u64, String)> {
             addr < text.len() as u64
                 && (exported.contains(name)
                     || called.contains(&addr)
-                    || !(branched.contains(&addr) || falls_into(addr)))
+                    || !(jumped.contains(&addr) || falls_into(addr)))
         })
         .map(|(name, addr)| (LiveMachine::runtime_address(addr), name.to_owned()))
         .collect();

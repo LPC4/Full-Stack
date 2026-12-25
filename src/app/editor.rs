@@ -5,7 +5,7 @@ mod tests;
 
 use super::diagnostics::DiagMark;
 use super::find::FindHighlight;
-use super::{FullStackApp, SourceKind, chrome, metrics};
+use super::{FullStackApp, MachineState, SourceKind, chrome, metrics};
 use crate::ui::{Layer, theme};
 pub(super) use code_view::console_view;
 use code_view::{CodeViewConfig, code_view, enclosing_function, locate_in_stage, read_only_code};
@@ -303,8 +303,10 @@ impl FullStackApp {
             chrome::centered_hint(ui, "This image carries no source line table.");
             return;
         }
+        let pc = live.registers().pc;
+        let state = live.state.clone();
         let here = live
-            .source_for_pc(live.registers().pc)
+            .source_for_pc(pc)
             .map(|(file, line)| (file.to_owned(), line));
         if here.is_some() {
             self.code_follow = here.clone();
@@ -318,7 +320,15 @@ impl FullStackApp {
             let hint = if inspection.is_some() {
                 "No source for this address. Open Disassembly or return to the PC."
             } else {
-                "No source location yet. Step or pause the machine."
+                match state {
+                    MachineState::Running => {
+                        "No source location yet. Pause the machine to see one."
+                    }
+                    MachineState::Paused => {
+                        "The pc has no source here. Step by line to reach code that does, or open Disassembly."
+                    }
+                    _ => "The pc has no source here.",
+                }
             };
             chrome::centered_hint(ui, hint);
             return;
@@ -334,6 +344,11 @@ impl FullStackApp {
                     "The pc has no source here. Showing the last known line.",
                     theme::TEXT_DIM,
                 ));
+                if state == MachineState::Paused
+                    && chrome::text_button(ui, "Open Disassembly", theme::TEXT).clicked()
+                {
+                    self.inspect_instruction(pc);
+                }
             });
         }
         ui.add_space(metrics::SECTION_GAP);
@@ -343,8 +358,8 @@ impl FullStackApp {
             return;
         };
         let mut debug = self.source_debug_for(&file);
-        debug.current_line = Some(line as usize);
         debug.inspecting = inspection.is_some();
+        debug.current_line = (debug.inspecting || here.is_some()).then_some(line as usize);
         debug.pc_line = here
             .filter(|(pc_file, _)| debug.inspecting && *pc_file == file)
             .map(|(_, line)| line as usize);
@@ -381,8 +396,9 @@ impl FullStackApp {
         if let Some(line) = output.run_to {
             self.run_to_source_line(&file, line);
         }
-        if moved && output.jump_landed {
-            self.code_follow_scrolled = Some((file, line, viewport));
+        // An unlanded jump may already have scrolled the last landed line away.
+        if moved {
+            self.code_follow_scrolled = output.jump_landed.then_some((file, line, viewport));
         }
     }
 

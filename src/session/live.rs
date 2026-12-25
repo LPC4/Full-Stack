@@ -80,6 +80,16 @@ pub struct MemoryAccess {
     pub size: u8,
 }
 
+struct LineStep {
+    start: StepStart,
+    origin: Option<(String, u32)>,
+}
+
+struct StepStart {
+    registers: RegisterSnapshot,
+    retired: u64,
+}
+
 pub struct LiveMachine {
     vm: VirtualMachine,
     pub state: MachineState,
@@ -102,6 +112,8 @@ pub struct LiveMachine {
     resumed_from: Option<u64>,
     // One-shot run-to-cursor breakpoint; cleared whenever the machine pauses.
     temp_breakpoint: Option<u64>,
+    // A step over whose call outlasted the time budget; set only while `Running`.
+    line_step: Option<LineStep>,
     prev_step_regs: Option<RegisterSnapshot>,
     step_effect: Option<StepEffect>,
     pause_reason: PauseReason,

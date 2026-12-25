@@ -108,13 +108,21 @@ impl FullStackApp {
         if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Comma)) {
             self.settings_open = !self.settings_open;
         }
-        if self.settings_open && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        // Escape belongs to whatever is in front of Settings.
+        let covered = self.quick_open.is_some()
+            || self.explorer.confirming_delete()
+            || egui::Popup::is_any_open(ui.ctx());
+        if self.settings_open && !covered && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.settings_open = false;
         }
     }
 
     pub(super) fn guest_input_active(&self) -> bool {
         let alive = self.live.as_ref().is_some_and(|live| live.state.is_alive());
-        alive && self.terminal_visible() && self.terminal.active == TerminalKind::Machine
+        // The debugger always shows a terminal, so there only the focused one takes keys.
+        alive
+            && self.terminal_visible()
+            && self.terminal.active == TerminalKind::Machine
+            && (self.terminal.machine_focused || !self.debugger_focused())
     }
 }

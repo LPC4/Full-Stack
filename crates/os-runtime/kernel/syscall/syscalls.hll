@@ -51,7 +51,7 @@ export syscalls_dispatch: (frame: layout.TrapFrame*) -> layout.SysAction {
 
     entry: trace.TraceEntry* = trace.begin(frame, pid)
     action: layout.SysAction = dispatch_inner(frame)
-    trace.finish(entry, frame.x10)
+    trace.finish(entry, frame.x10, action)
     return action
 }
 

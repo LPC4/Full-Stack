@@ -1,7 +1,7 @@
 use super::{FullStackApp, chrome, metrics};
 use crate::ui::theme;
 use eframe::egui;
-use full_stack::session::VmExecutionResult;
+use full_stack::session::{MachineState, VmExecutionResult};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ConsoleStream {
@@ -40,6 +40,7 @@ pub(super) struct TerminalState {
     refocus_shell: bool,
     // Set when a run starts so the machine terminal grabs keyboard focus.
     refocus_machine: bool,
+    pub(super) machine_focused: bool,
 }
 
 impl Default for TerminalState {
@@ -57,6 +58,7 @@ impl Default for TerminalState {
             history_cursor: None,
             refocus_shell: false,
             refocus_machine: false,
+            machine_focused: false,
         }
     }
 }
@@ -233,6 +235,7 @@ impl FullStackApp {
         let alive = self.live.as_ref().is_some_and(|live| live.state.is_alive());
         let id = ui.make_persistent_id(("machine_terminal", id_salt));
         let focused = alive && ui.memory(|mem| mem.has_focus(id));
+        self.terminal.machine_focused = focused;
         if focused {
             // Keep Tab/arrows on the terminal instead of moving egui focus.
             ui.memory_mut(|mem| {
@@ -287,18 +290,15 @@ impl FullStackApp {
 
         // The transcript itself is the input surface: click it to type.
         let response = ui.interact(rect, id, egui::Sense::click());
+        // A session paused at entry leaves the keyboard to the debugger until it runs.
+        let running = matches!(&self.live, Some(live) if live.state == MachineState::Running);
         if response.clicked()
-            || (take_autofocus && std::mem::take(&mut self.terminal.refocus_machine) && alive)
+            || (take_autofocus && running && std::mem::take(&mut self.terminal.refocus_machine))
         {
             response.request_focus();
         }
-        if alive {
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
-            }
-            if !focused {
-                hint_pill(ui, rect, "Click to type into the guest");
-            }
+        if alive && response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
         }
     }
 
@@ -392,6 +392,10 @@ impl FullStackApp {
                 {
                     let (label, color) = super::machine_dock::state_style(&live.state);
                     ui.label(theme::ui(label, color));
+                    if live.state == MachineState::Running && !self.terminal.machine_focused {
+                        let hint = theme::ui("Click below to type into the guest", theme::TEXT_DIM);
+                        ui.add(egui::Label::new(hint).truncate().selectable(false));
+                    }
                 }
                 if self.terminal.active == TerminalKind::Output {
                     if let Some((text, color)) = status {
@@ -687,23 +691,6 @@ fn terminal_mode_button(
     if chrome::view_tab(ui, label, *active == kind).clicked() {
         *active = kind;
     }
-}
-
-fn hint_pill(ui: &egui::Ui, area: egui::Rect, text: &str) {
-    let font = egui::FontId::proportional(theme::UI_TEXT_SIZE);
-    let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.to_owned(), font, theme::TEXT_DIM));
-    let pad = egui::vec2(8.0, 4.0);
-    let max = area.right_bottom() - egui::vec2(8.0, 8.0);
-    let pill = egui::Rect::from_min_max(max - galley.size() - 2.0 * pad, max);
-    let painter = ui.painter();
-    painter.rect_filled(pill, 0.0, theme::SURFACE);
-    painter.rect_stroke(
-        pill,
-        0.0,
-        egui::Stroke::new(1.0, theme::HAIRLINE),
-        egui::StrokeKind::Inside,
-    );
-    painter.galley(pill.min + pad, galley, theme::TEXT_DIM);
 }
 
 fn cursor_blink_on(ui: &egui::Ui) -> bool {

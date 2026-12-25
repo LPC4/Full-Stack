@@ -164,8 +164,9 @@ fn call_stack_reports_pc_and_the_calling_frames() {
 fn a_function_keeps_its_name_past_its_labels() {
     let artifacts = build_asm_artifacts(
         ".globl _start\n_start:\n    li a0, 1\n    jal ra, work\ndone:\n    j done\n\
-         work:\n    beqz a0, skip\n    li a0, 2\n    j out\n\
+         work:\n    beqz a0, skip\n    li a0, 2\n    j merge\n\
          skip:\n    li a0, 3\nout:\n    ret\n\
+         merge:\n    addi a0, a0, 1\n    j out\n\
          unused:\n    ret\n",
     );
     let live = LiveMachine::new_freestanding(&artifacts).expect("boot");
@@ -175,6 +176,7 @@ fn a_function_keeps_its_name_past_its_labels() {
         ("work", "work"),
         ("skip", "work"),
         ("out", "work"),
+        ("merge", "work"),
         ("unused", "unused"),
     ] {
         let addr = live.resolve_breakpoint(label).expect(label);
@@ -349,6 +351,94 @@ fn line_step_wall_budget_stops_an_indirect_same_line_loop() {
     assert_eq!(live.state, MachineState::Paused);
     assert_eq!(live.registers().pc, spin_pc);
     assert_eq!(live.steps - steps, CLOCK_CHECK_INTERVAL);
+}
+
+// Paused on a call whose callee outlasts any step budget.
+fn paused_at_a_long_call() -> (LiveMachine, u64) {
+    let artifacts = build_asm_artifacts(
+        ".globl _start\n_start:\n    jal ra, work\nafter:\n    addi a0, a0, 1\ndone:\n    j done\n\
+         work:\n    li t0, 5000\nspin:\n    addi t0, t0, -1\n    bnez t0, spin\n\
+         last:\n    ret\n",
+    );
+    let mut live = LiveMachine::new_freestanding(&artifacts).expect("boot");
+    live.pause();
+    let after = live.resolve_breakpoint("after").expect("after");
+    (live, after)
+}
+
+#[test]
+fn a_step_over_that_outlasts_its_budget_runs_on_to_the_next_line() {
+    let (mut live, after) = paused_at_a_long_call();
+    let before = live.registers();
+    let retired = live.vm.insns_retired();
+
+    live.step_line_impl_with_budget(true, Duration::ZERO);
+    assert_eq!(live.state, MachineState::Running);
+    live.step_line();
+    assert_eq!(live.state, MachineState::Running, "the step is still going");
+    drive_to_completion(&mut live);
+
+    assert_eq!(live.state, MachineState::Paused);
+    assert_eq!(live.registers().pc, after);
+    assert_eq!(live.pause_reason(), PauseReason::Step);
+    assert_eq!(
+        live.prev_step_registers().map(|regs| regs.pc),
+        Some(before.pc)
+    );
+    let effect = live.step_effect().expect("step effect");
+    assert_eq!(effect.retired, live.vm.insns_retired() - retired);
+}
+
+#[test]
+fn a_running_step_over_stops_for_pause_and_breakpoints() {
+    let (mut live, after) = paused_at_a_long_call();
+    live.step_line_impl_with_budget(true, Duration::ZERO);
+    live.drive(100, LONG_BUDGET);
+    live.pause();
+    assert_eq!(live.pause_reason(), PauseReason::Requested);
+    assert!(live.step_effect().is_some());
+    let last = live.resolve_breakpoint("last").expect("last");
+    live.run_to(last);
+    drive_to_completion(&mut live);
+    assert_eq!(live.registers().pc, last, "the old step was dropped");
+
+    let (mut live, _) = paused_at_a_long_call();
+    live.breakpoints.insert(last);
+    live.step_line_impl_with_budget(true, Duration::ZERO);
+    drive_to_completion(&mut live);
+    assert_eq!(live.registers().pc, last);
+    assert_eq!(live.pause_reason(), PauseReason::Breakpoint);
+    live.resume();
+    live.drive(100, LONG_BUDGET);
+    assert_ne!(live.registers().pc, after);
+    assert_eq!(
+        live.state,
+        MachineState::Running,
+        "the return no longer stops"
+    );
+}
+
+#[test]
+fn a_running_step_over_finishes_the_line_after_the_return() {
+    let artifacts = build_artifacts(
+        "spin: (n: i32) -> i32 {\n    for i in 0..n {\n        n = n + 0\n    }\n    return n\n}\n\nmain: () -> i32 {\n    x := spin(500) + spin(600)\n    return x\n}",
+    );
+    let mut live = LiveMachine::new_hosted(&artifacts).expect("boot");
+    let line = |live: &LiveMachine| {
+        live.source_for_pc(live.registers().pc)
+            .map(|(_, line)| line)
+    };
+    let main = live.resolve_breakpoint("main").expect("main");
+    live.run_to(main);
+    drive_to_completion(&mut live);
+    while line(&live) != Some(9) {
+        live.step_line();
+    }
+    live.step_line_impl_with_budget(true, Duration::ZERO);
+    assert_eq!(live.state, MachineState::Running);
+    drive_to_completion(&mut live);
+    assert_eq!(live.state, MachineState::Paused);
+    assert_eq!(line(&live), Some(10));
 }
 
 #[test]
@@ -605,8 +695,7 @@ fn step_line_in_pauses_on_the_callees_first_line() {
     assert!(landed <= 4, "landed inside add (line {landed}), not main");
 }
 
-#[test]
-fn kernel_session_reads_user_virtual_addresses_through_the_mmu() {
+fn booted_shell() -> LiveMachine {
     use crate::runconfig::RunKind;
     use crate::workspace::sample_workspace;
 
@@ -635,7 +724,12 @@ fn kernel_session_reads_user_virtual_addresses_through_the_mmu() {
         assert!(live.state.is_alive(), "kernel died: {:?}", live.state);
     }
     assert!(live.uart_log.contains("HLL shell ready"), "shell booted");
+    live
+}
 
+#[test]
+fn kernel_session_reads_user_virtual_addresses_through_the_mmu() {
+    let live = booted_shell();
     // The shell (pid 1) runs at USER_CODE_VA behind Sv39; the debugger read
     // must translate, not treat the VA as physical (which reads zeros).
     let pa = live.translate(USER_CODE_VA).expect("user code VA maps");
@@ -643,6 +737,27 @@ fn kernel_session_reads_user_virtual_addresses_through_the_mmu() {
     let virt = live.read_virtual(USER_CODE_VA, 4);
     assert_ne!(virt, vec![0u8; 4], "instruction bytes visible via the MMU");
     assert_eq!(virt, live.read_physical(pa, 4), "walk matches physical");
+}
+
+#[test]
+fn a_blocked_syscall_is_traced_once() {
+    use crate::inspect::os_view;
+
+    let mut live = booted_shell();
+    live.drive(1_000_000, LONG_BUDGET);
+    let trace = |live: &LiveMachine| {
+        os_view::capture_trace(live.vm(), live.os_symbols().expect("kernel symbols"))
+    };
+    let waiting = trace(&live);
+    assert_eq!(waiting[0].num, 100, "the shell waits in readchar");
+    assert_ne!(waiting[1].num, 100, "one row for the whole wait");
+
+    live.push_uart(b'x');
+    live.drive(1_000_000, LONG_BUDGET);
+    let done = trace(&live);
+    let call = done.iter().find(|entry| entry.seq == waiting[0].seq);
+    let call = call.expect("the waiting call keeps its row");
+    assert_eq!((call.num, call.ret), (100, u64::from(b'x')));
 }
 
 // A raw-asm root boots bare-metal and exits through the ROM ecall handler;
