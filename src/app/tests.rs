@@ -78,6 +78,30 @@ fn preview_matches_run_with_live_source_and_extra_object() {
 }
 
 #[test]
+fn preview_follows_unsaved_edits_to_an_imported_file() {
+    let mut fs = MemoryFs::new();
+    let dep = VPath::parse("demo/dep.hll").expect("path");
+    fs.write_text(&dep, "export value: () -> i32 { return 7 }")
+        .expect("import");
+    let mut app = test_app(IdeWorkspace::new(Box::new(fs)).expect("workspace"));
+    let source = "dep := import(\"./dep.hll\")\nmain: () -> i32 { return dep.value() }";
+    let text = |app: &FullStackApp| {
+        app.build_preview(&BuildManifest::hosted("main", ""), "demo/main.hll", source)
+            .binary
+            .expect("linked preview")
+            .assembled
+            .text_bytes()
+            .to_vec()
+    };
+    let saved = text(&app);
+    app.workspace.open_document(dep).expect("open import");
+    app.workspace
+        .set_active_text("export value: () -> i32 { return 9 }")
+        .expect("edit import");
+    assert_ne!(saved, text(&app));
+}
+
+#[test]
 fn preview_captures_mangled_root_once_and_preserves_errors() {
     use full_stack::compilation_pipeline::PipelineMetrics;
     let app = test_app(IdeWorkspace::new(Box::new(MemoryFs::new())).expect("workspace"));

@@ -7,6 +7,7 @@ use crate::runconfig::{BuildRef, RunConfig};
 use crate::userspace::{self, UserProgram};
 use crate::workspace::{
     EntryKind, VPath, WorkspaceFs, WorkspaceManifestDiagnostic, load_build_manifest,
+    use_workspace_sources,
 };
 use asm_to_binary::AssembledOutput;
 use asm_to_binary::assembler::link_layout::LinkLayout;
@@ -213,58 +214,10 @@ impl<'a> SessionEngine<'a> {
                 manifest
             }
         };
-        if manifest.module_resolver.is_none() {
-            manifest.module_resolver = workspace_module_resolver(self.fs);
-        }
+        use_workspace_sources(&mut manifest, &self.database, |path| {
+            read_text(self.fs, path).ok()
+        });
         Ok(manifest)
-    }
-}
-
-// Prefers the workspace copy of a kernel module so demo-workspace edits feed
-// kernel builds.
-fn workspace_module_resolver(fs: &dyn WorkspaceFs) -> Option<crate::build::BuildModuleResolver> {
-    let root = VPath::parse("crates/os-runtime/kernel").ok()?;
-    let mut modules = std::collections::HashMap::new();
-    collect_workspace_modules(fs, &root, &mut modules);
-    if modules.is_empty() {
-        return None;
-    }
-    Some(std::rc::Rc::new(move |name: &str| {
-        modules
-            .get(name)
-            .cloned()
-            .or_else(|| crate::compilation_pipeline::bundled_module_source(name).map(str::to_owned))
-    }))
-}
-
-// Keys match the canonical paths used by kernel imports.
-fn collect_workspace_modules(
-    fs: &dyn WorkspaceFs,
-    dir: &VPath,
-    out: &mut std::collections::HashMap<String, String>,
-) {
-    let Ok(entries) = fs.read_dir(dir) else {
-        return;
-    };
-    for entry in entries {
-        match entry.meta.kind {
-            EntryKind::Dir => collect_workspace_modules(fs, &entry.path, out),
-            EntryKind::File => {
-                if !entry.name.ends_with(".hll") {
-                    continue;
-                }
-                if let Ok(bytes) = fs.read_file(&entry.path)
-                    && let Ok(source) = String::from_utf8(bytes)
-                {
-                    let key = entry
-                        .path
-                        .as_str()
-                        .strip_prefix("crates/os-runtime/")
-                        .unwrap_or(entry.path.as_str());
-                    out.insert(key.to_owned(), source);
-                }
-            }
-        }
     }
 }
 
@@ -554,7 +507,19 @@ mod tests {
         )
         .expect("write module");
 
-        let resolver = super::workspace_module_resolver(&fs).expect("resolver");
+        let root = VPath::parse("main.hll").expect("root");
+        // Reaches the overridden module only through a bundled one.
+        fs.write_text(&root, "spaces := import(\"kernel/mm/address_space.hll\")")
+            .expect("write root");
+        let mut config = RunConfig::hosted("probe", root.clone());
+        config.build = BuildRef::SourceWithDefaults {
+            root,
+            target: TargetMode::Kernel,
+        };
+        let manifest = SessionEngine::new(&fs)
+            .manifest_for_config(&config)
+            .expect("manifest");
+        let resolver = manifest.module_resolver.expect("resolver");
         assert_eq!(
             resolver("kernel/mm/physical_pages.hll").as_deref(),
             Some("; workspace copy")
@@ -799,6 +764,39 @@ mod tests {
                 .any(|entry| entry.path() == "/home/demo/hello/user_hello.hll"),
             "workspace mounts are copied into the boot FS"
         );
+    }
+
+    #[test]
+    fn builds_use_the_workspace_copy_of_an_imported_file() {
+        // Both a new file and one that shadows a bundled program.
+        for (dir, dep) in [("programs/demo", "dep"), ("programs/user/lib", "text")] {
+            let mut fs = MemoryFs::new();
+            let root = VPath::parse(&format!("{dir}/main.hll")).expect("root");
+            let import = VPath::parse(&format!("{dir}/{dep}.hll")).expect("import");
+            fs.write_text(
+                &root,
+                &format!(
+                    "dep := import(\"./{dep}.hll\")\nmain: () -> i32 {{ return dep.value() }}"
+                ),
+            )
+            .expect("root source");
+            let mut config = RunConfig::hosted("probe", root.clone());
+            config.build = BuildRef::SourceWithDefaults {
+                root,
+                target: TargetMode::Hosted,
+            };
+            for code in [7, 9] {
+                fs.write_text(
+                    &import,
+                    &format!("export value: () -> i32 {{ return {code} }}"),
+                )
+                .expect("import source");
+                let run = SessionEngine::new(&fs)
+                    .run_hosted_config(&config, 1_000_000)
+                    .expect("run");
+                assert_eq!(run.vm.exit_code, Some(code), "{dir}");
+            }
+        }
     }
 
     #[test]

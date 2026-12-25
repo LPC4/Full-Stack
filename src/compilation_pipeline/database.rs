@@ -129,7 +129,7 @@ impl CompilerDatabase {
     }
 
     // Shared by every importer and by closure discovery; a syntax error is reported, not kept.
-    pub(super) fn parsed_module(&self, source: &str) -> Result<Rc<ParsedModule>, String> {
+    pub(crate) fn parsed_module(&self, source: &str) -> Result<Rc<ParsedModule>, String> {
         let store = &mut *self.0.borrow_mut();
         store.clock += 1;
         if let Some(module) = store.modules.get_mut(source) {

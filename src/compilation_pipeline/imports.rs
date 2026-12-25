@@ -67,6 +67,19 @@ impl CompilationPipeline {
             // Prefer the embedded table so bundled programs resolve identically on every
             // platform (the browser cannot canonicalize); the virtual source_path re-derives.
             let normalized = normalize_lexical(&candidate);
+            let workspace_path = normalized.to_string_lossy().replace('\\', "/");
+            if let Some(source) = self
+                .source_files
+                .as_ref()
+                .and_then(|files| files(&workspace_path))
+            {
+                return Ok(Some(ResolvedModuleSource {
+                    source,
+                    source_path: Some(PathBuf::from(&workspace_path)),
+                    key: workspace_path,
+                    is_stdlib: false,
+                }));
+            }
             if let Some(key) = programs_key(&normalized)
                 && let Some(source) = crate::userspace::source_by_path(&key)
             {
@@ -333,7 +346,7 @@ pub fn bundled_module_source(name: &str) -> Option<&'static str> {
 }
 
 // Repo-relative source path of a bundled module, mirroring `bundled_module_source`.
-pub(super) fn bundled_module_path(name: &str) -> Option<&'static str> {
+pub(crate) fn bundled_module_path(name: &str) -> Option<&'static str> {
     os_runtime::module_path(name).or_else(|| crate::userspace::module_path(name))
 }
 

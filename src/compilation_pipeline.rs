@@ -33,12 +33,11 @@ use database::UnitKey;
 pub use database::{CompilerDatabase, DatabaseStats};
 pub use executable::*;
 pub use fs_image::*;
+pub(crate) use imports::bundled_module_path;
 pub use imports::bundled_module_source;
 #[cfg(test)]
 use imports::normalize_lexical;
-use imports::{
-    bundled_module_path, mark_all_defined_symbols_global, programs_module_resolver, source_identity,
-};
+use imports::{mark_all_defined_symbols_global, programs_module_resolver, source_identity};
 pub use metrics::PipelineMetrics;
 pub use result::*;
 
@@ -84,6 +83,7 @@ pub struct CompilationPipeline {
     // Whether a closure build mangles per-module symbols.
     mangle_in_closure: bool,
     module_resolver: Option<ModuleResolver>,
+    source_files: Option<ModuleResolver>,
     artifact_root: PathBuf,
     artifact_stem: RefCell<Option<String>>,
     last_artifact_stem: RefCell<Option<String>>,
@@ -116,6 +116,7 @@ impl CompilationPipeline {
             current_module_prefix: None,
             mangle_in_closure: true,
             module_resolver: Some(Box::new(programs_module_resolver)),
+            source_files: None,
             artifact_root: PathBuf::from(DEFAULT_ARTIFACT_DIRECTORY),
             artifact_stem: RefCell::new(None),
             last_artifact_stem: RefCell::new(None),
@@ -142,6 +143,7 @@ impl CompilationPipeline {
             current_module_prefix: None,
             mangle_in_closure: true,
             module_resolver: Some(Box::new(programs_module_resolver)),
+            source_files: None,
             artifact_root: PathBuf::from(DEFAULT_ARTIFACT_DIRECTORY),
             artifact_stem: RefCell::new(None),
             last_artifact_stem: RefCell::new(None),
@@ -234,6 +236,12 @@ impl CompilationPipeline {
     /// `PROGRAMS`-backed lookup). Pass `None` to disable import resolution entirely.
     pub fn set_module_resolver(&mut self, resolver: Option<ModuleResolver>) {
         self.module_resolver = resolver;
+    }
+
+    /// Set the source text of workspace files, looked up by `/`-separated path. A relative import
+    /// tries it before the bundled files and the disk.
+    pub fn set_source_files(&mut self, files: Option<ModuleResolver>) {
+        self.source_files = files;
     }
 
     /// Enable or disable per-module symbol mangling in `compile_program_closure` (default on).

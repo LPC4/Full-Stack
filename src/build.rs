@@ -26,6 +26,8 @@ pub struct BuildManifest {
     pub string_prefix: Option<String>,
     pub link_layout: Option<LinkLayout>,
     pub module_resolver: Option<BuildModuleResolver>,
+    /// Source text by workspace path, tried before bundled files and the disk.
+    pub source_files: Option<BuildModuleResolver>,
     pub artifact_root: Option<PathBuf>,
     pub extra_objects: Vec<BuildObject>,
     pub abi_exports: Vec<String>,
@@ -50,6 +52,7 @@ impl BuildManifest {
             string_prefix: Some("_u_".to_owned()),
             link_layout: None,
             module_resolver: None,
+            source_files: None,
             artifact_root: None,
             extra_objects: Vec::new(),
             abi_exports: vec!["main".to_owned()],
@@ -74,6 +77,7 @@ impl BuildManifest {
             string_prefix: Some("__kern_str_".to_owned()),
             link_layout: None,
             module_resolver: None,
+            source_files: None,
             artifact_root: None,
             extra_objects: Vec::new(),
             abi_exports: Vec::new(),
@@ -619,6 +623,10 @@ impl BuildExecutor {
         if let Some(resolver) = &manifest.module_resolver {
             let resolver = Rc::clone(resolver);
             pipeline.set_module_resolver(Some(Box::new(move |name| resolver(name))));
+        }
+        if let Some(files) = &manifest.source_files {
+            let files = Rc::clone(files);
+            pipeline.set_source_files(Some(Box::new(move |path| files(path))));
         }
         pipeline
     }

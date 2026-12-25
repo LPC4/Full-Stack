@@ -332,6 +332,13 @@ impl FullStackApp {
         };
         manifest.root = BuildSource::inline_with_path(name, source, path);
         manifest.write_artifacts = false;
+        // Open buffers win, so unsaved edits to an import show up as well.
+        full_stack::workspace::use_workspace_sources(&mut manifest, &self.database, |path| {
+            if let Some(document) = self.workspace.document(path) {
+                return Some(document.text().to_owned());
+            }
+            String::from_utf8(self.workspace.fs().read_file(path).ok()?).ok()
+        });
         BuildExecutor::preview(&manifest, &self.database)
     }
 
