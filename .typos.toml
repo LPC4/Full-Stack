@@ -3,6 +3,7 @@
 # run:      typos
 
 [default.extend-words]
+ba = "ba"
 caf = "caf"
 egui = "egui"
 fle = "fle"
