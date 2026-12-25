@@ -787,6 +787,12 @@ for v in bag { sum += v }       ; iterate a user type through its contract
 provides the iterable contract, and desugars to a `while` loop. The end of a range is
 evaluated once; `continue` still advances the loop.
 
+The operand may be any expression. A named array or value is iterated in place, so the loop sees
+writes made to later elements. Any other operand, such as a struct field or call result, is
+evaluated once into a hidden local. An array or struct field is therefore copied before the loop:
+writes to the field do not affect the iteration, and an `at` that modifies `self` modifies the
+copy. A slice copies only its pointer and length, so its elements are still read in place.
+
 #### The iterable contract
 
 A named struct is iterable when it provides both members below, by `impl` (6.2) or as
@@ -808,8 +814,6 @@ impl Bag {
   specialization: `for v in container` over `container: T*` fails at the specialized site if
   the concrete `T` provides neither member, exactly like any other unbounded generic operation.
 - An imported type satisfies the contract through its exported `impl` (6.4).
-- The operand must be a name. A struct field, call result, or other expression is not accepted
-  in any `for ... in` form; bind it to a local first.
 - A type providing neither member, or only one of them, is not iterable and the loop is
   rejected naming the contract.
 

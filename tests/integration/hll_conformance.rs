@@ -2930,6 +2930,100 @@ main: () -> i32 {
 }
 
 #[test]
+fn for_in_copies_an_array_field_before_the_loop() {
+    // Writes to the field during the loop do not reach the copy: 1 + 40 + 1.
+    assert_exit(
+        r#"
+struct Bucket { items: i32[3] }
+struct Holder { id: i64, bucket: Bucket }
+main: () -> i32 {
+    holder: Holder = { .. }
+    holder.bucket.items[0] = 1
+    holder.bucket.items[1] = 40
+    holder.bucket.items[2] = 1
+    total: i32 = 0
+    for value in holder.bucket.items {
+        holder.bucket.items[1] = 5
+        total += value
+    }
+    return total
+}
+"#,
+        42,
+    );
+}
+
+#[test]
+fn for_in_reads_fields_through_a_pointer() {
+    assert_exit(
+        r#"
+struct Bag { items: i32[3], view: i32[] }
+sum: (bag: Bag*) -> i32 {
+    total: i32 = 0
+    for value in bag.items { total += value }
+    for value in bag.view { total += value }
+    return total
+}
+main: () -> i32 {
+    source: i32[2] = [30, 6]
+    bag: Bag = { .items = [1, 2, 3], .view = source[0..2] }
+    return sum(&bag)
+}
+"#,
+        42,
+    );
+}
+
+#[test]
+fn for_in_evaluates_a_call_operand_once() {
+    // Each call adds 10 to the count; the slice contributes 12 + 20.
+    assert_exit(
+        r#"
+pick: (calls: i32*, source: i32[]) -> i32[] {
+    @calls = @calls + 10
+    return source
+}
+main: () -> i32 {
+    calls: i32 = 0
+    source: i32[2] = [12, 20]
+    total: i32 = 0
+    for value in pick(&calls, source[0..2]) { total += value }
+    return total + calls
+}
+"#,
+        42,
+    );
+}
+
+#[test]
+fn for_in_copies_a_user_type_field_before_the_loop() {
+    assert_exit(
+        r#"
+struct Bag { items: i32[3], count: i64 }
+impl Bag {
+    len: (self: Bag*) -> i64 { return self.count }
+    at: (self: Bag*, index: i64) -> i32 { return self.items[index] }
+}
+struct Holder { id: i64, bag: Bag }
+main: () -> i32 {
+    holder: Holder = { .. }
+    holder.bag.count = 2
+    holder.bag.items[0] = 2
+    holder.bag.items[1] = 40
+    holder.bag.items[2] = 99
+    total: i32 = 0
+    for value in holder.bag {
+        holder.bag.items[1] = 5
+        total += value
+    }
+    return total
+}
+"#,
+        42,
+    );
+}
+
+#[test]
 fn for_in_over_a_type_without_the_contract_is_rejected() {
     assert_compile_fails(
         r#"
