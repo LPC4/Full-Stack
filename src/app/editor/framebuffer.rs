@@ -3,6 +3,14 @@ use super::{
     vec2,
 };
 
+// Over the right end of the terminal pane: the prompt, source line and registers stay visible.
+fn debugger_screen_corner(content: egui::Rect) -> egui::Pos2 {
+    egui::pos2(
+        content.left() + content.width() * 0.63,
+        content.bottom() - 32.0,
+    )
+}
+
 impl FullStackApp {
     // The display stays inside the IDE so the terminal and framebuffer remain visible together.
     pub(in crate::app) fn framebuffer_window(&mut self, ctx: &egui::Context) {
@@ -27,11 +35,25 @@ impl FullStackApp {
                 FB_HEIGHT as f32 * FB_MIN_SCALE,
             );
             let max_size = (ctx.content_rect().size() - vec2(32.0, 64.0)).max(min_size);
+            // Separate ids, so a window moved in one view keeps its place in the other.
+            let (id, pivot, position) = if self.debugger_focused() {
+                (
+                    "debugger_framebuffer_window",
+                    egui::Align2::RIGHT_BOTTOM,
+                    debugger_screen_corner(ctx.content_rect()),
+                )
+            } else {
+                (
+                    "machine_framebuffer_window",
+                    egui::Align2::CENTER_CENTER,
+                    ctx.content_rect().center(),
+                )
+            };
             egui::Window::new(title)
-                .id(egui::Id::new("machine_framebuffer_window"))
+                .id(egui::Id::new(id))
                 .order(egui::Order::Foreground)
-                .pivot(egui::Align2::CENTER_CENTER)
-                .default_pos(ctx.content_rect().center())
+                .pivot(pivot)
+                .default_pos(position)
                 .default_size([
                     FB_WIDTH as f32 * FB_DEFAULT_SCALE,
                     FB_HEIGHT as f32 * FB_DEFAULT_SCALE,
